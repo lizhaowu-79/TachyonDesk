@@ -47,9 +47,10 @@ flowchart LR
     HUB -->|单端口 VeNCrypt TLS| S2["远程 Windows B<br/>TachyonServer.exe"]
 ```
 
-<!-- 录制好演示动图放到 docs/demo.gif 后取消下行注释即可展示：
-<p align="center"><img src="docs/demo.gif" alt="TachyonDesk AI Agent Demo" width="840"></p>
--->
+<p align="center">
+  <img src="docs/demo.gif" alt="TachyonDesk AI Agent Demo" width="840"><br>
+  <sub>远程 Windows 11 实录（VeNCrypt 0.2 TLS）：零部署远程 PowerShell → Windows UIA Set-of-Mark 视觉定位 → 点击高亮 → 原生中文 Unicode 输入。</sub>
+</p>
 
 ---
 

@@ -47,9 +47,10 @@ flowchart LR
     HUB -->|Single-Port VeNCrypt TLS| S2["Remote Windows B<br/>TachyonServer.exe"]
 ```
 
-<!-- Uncomment after adding docs/demo.gif:
-<p align="center"><img src="docs/demo.gif" alt="TachyonDesk AI Agent Demo" width="840"></p>
--->
+<p align="center">
+  <img src="docs/demo.gif" alt="TachyonDesk AI Agent Demo" width="840"><br>
+  <sub>Live capture on a remote Windows 11 host over VeNCrypt 0.2 TLS: remote PowerShell (zero SSH/Python) → Windows UIA Set-of-Mark vision → visual click → native Chinese Unicode typing.</sub>
+</p>
 
 ---
 
