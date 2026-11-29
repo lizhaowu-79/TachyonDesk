@@ -43,6 +43,7 @@ jobs:
           Copy-Item "build\bin\x64\Release\TachyonViewer.exe" $stage
           Copy-Item "build\bin\x64\Release\TachyonServer.exe" $stage
           Copy-Item "build\bin\x64\Release\TachyonRepeater.exe" $stage
+          Copy-Item "build\bin\x64\Release\TachyonAgent.exe" $stage
           Copy-Item "build\bin\x64\Release\TachyonSettings.exe" $stage
           Copy-Item "build\bin\x64\Release\TachyonKeyboardHelper.exe" $stage
           Copy-Item "build\bin\x64\Release\createpassword.exe" $stage
