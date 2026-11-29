@@ -828,7 +828,8 @@ void ClientConnection::DoConnection(bool reconnect)
 	// Fresh extension channel state for this connection; it opens when the
 	// server answers rfbEncodingExtCaps with its Caps. Files are copied and
 	// pasted only if the clipboard is enabled and we may send input.
-	m_ext->ResetConnection(!m_opts->m_DisableClipboard && !m_opts->m_ViewOnly && !m_opts->m_fileMode);
+	m_agentHidden.store(m_opts && m_opts->m_agentMode);
+	m_ext->ResetConnection(!m_opts->m_DisableClipboard && !m_opts->m_ViewOnly && !m_opts->m_fileMode && !m_opts->m_agentMode);
 	ResetVideoState();
 	ResetWindowState();
 	ResetAudioState();
@@ -3048,6 +3049,13 @@ void ClientConnection::Authenticate(std::vector<CARD32>& current_auth)
 
 	if (m_hwndStatus)SetDlgItemTextW(m_hwndStatus,IDC_STATUS,sz_L90);
 
+	// If encryption is required (e.g. AgentHub encryption=tls), reject plaintext auth schemes.
+	if (m_opts->m_fRequireEncryption && !bSecureVNCPluginActive && !m_fUsePlugin &&
+		(authScheme == rfbVncAuth || authScheme == rfbNoAuth))
+	{
+		throw WarningException(L"The server did not negotiate TLS or DSM encryption (encryption=tls required).");
+	}
+
 	// If plugin is configured but server doesn't use it, handle unencrypted connection
 	if (!bSecureVNCPluginActive && m_fUsePlugin && m_pIntegratedPluginInterface && authScheme != rfbConnFailed &&
 		authScheme != rfbUltraVNC_SecureVNCPluginAuth  && authScheme != rfbUltraVNC_SecureVNCPluginAuth_new && authScheme != rfbUltraVNC && authScheme != rfbClientInitExtraMsgSupport)
@@ -4097,8 +4105,8 @@ void ClientConnection::SizeWindow(bool noPosChange, bool noSizeChange)
 
 	bool pos_set = false;
 	bool size_set = false;
-	// File-only mode: the desktop window stays hidden.
-	UINT showFlag = (wcslen(m_opts->m_ClassName) > 0 || m_opts->m_fileMode) ? 0 : SWP_SHOWWINDOW;
+	// File-only / Agent headless mode: the desktop window stays hidden.
+	UINT showFlag = (wcslen(m_opts->m_ClassName) > 0 || m_opts->m_fileMode || m_agentHidden.load()) ? 0 : SWP_SHOWWINDOW;
 	// Find how large the desktop work area is
 	RECT workrect;
 	tempdisplayclass tdc;
@@ -4378,7 +4386,7 @@ void ClientConnection::SizeWindow(bool noPosChange, bool noSizeChange)
         }
 	}
 
-    if (wcslen(m_opts->m_ClassName) == 0 && !m_opts->m_fileMode)
+    if (wcslen(m_opts->m_ClassName) == 0 && !m_opts->m_fileMode && !m_agentHidden.load())
 		SetForegroundWindow(m_hwndMain);
 
 	if (m_opts->m_ShowToolbar)
@@ -5741,6 +5749,7 @@ inline void ClientConnection::DoBlit()
 			}
 		}
 	}
+	DrawAgentHighlightOverlay(hdc);
 	EndPaint(m_hwndcn, &ps);
 }
 
@@ -8530,9 +8539,8 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 
 	if (_this == NULL) return DefWindowProc(hwnd, iMsg, wParam, lParam);
 
-	// File-only mode: the desktop window never shows and never takes the
-	// keyboard, whatever asks for it (restore, full screen, toolbar...).
-	if (_this->m_opts && _this->m_opts->m_fileMode && hwnd == _this->m_hwndMain) {
+	// File-only / Agent headless mode: the desktop window stays hidden.
+	if (_this->m_opts && (_this->m_opts->m_fileMode || _this->m_agentHidden.load()) && hwnd == _this->m_hwndMain) {
 		if (iMsg == WM_WINDOWPOSCHANGING) {
 			auto* pos = reinterpret_cast<WINDOWPOS*>(lParam);
 			pos->flags &= ~SWP_SHOWWINDOW;
@@ -10031,6 +10039,10 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 			case WM_MOUSEMOVE:
 			{
 				_this->processIdleTimer(hwnd);
+				if ((iMsg == WM_LBUTTONDOWN || iMsg == WM_RBUTTONDOWN) &&
+					_this->m_onHumanOverride && !_this->m_agentHidden.load()) {
+					_this->m_onHumanOverride();
+				}
 				if (_this->m_SWselect) { return 0; }
 				if (!_this->m_running) return 0;
 				//					if (GetFocus() != hwnd) return 0;
@@ -10076,6 +10088,9 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 			case WM_SYSKEYUP:
 				{					
 					_this->processIdleTimer(hwnd);
+					if (iMsg == WM_KEYDOWN && _this->m_onHumanOverride && !_this->m_agentHidden.load()) {
+						_this->m_onHumanOverride();
+					}
 					if (!_this->m_running) return 0;
 					if ( _this->m_opts->m_ViewOnly) return 0;
 					_this->ProcessKeyEvent((int) wParam, (DWORD) lParam);

@@ -1423,7 +1423,7 @@ VSocket::SendSock(const char *buff, const VCard bufflen, SOCKET allsock)
 	if (newsize >= G_SENDBUFFER)
 	{
 		memcpy(queuebuffer+queuebuffersize,buff2,G_SENDBUFFER-queuebuffersize);
-		if (!sendall(allsock,queuebuffer,G_SENDBUFFER,0)) return FALSE;
+		if (!SendAll(allsock,queuebuffer,G_SENDBUFFER)) return FALSE;
 		//			vnclog.Print(LL_SOCKERR, VNCLOG("SEND  %i\n") ,G_SENDBUFFER);
 		buff2+=(G_SENDBUFFER-queuebuffersize);
 		bufflen2-=(G_SENDBUFFER-queuebuffersize);
@@ -1431,7 +1431,7 @@ VSocket::SendSock(const char *buff, const VCard bufflen, SOCKET allsock)
 		// adzm 2010-09 - flush as soon as we have a full buffer, not if we have exceeded it.
 		while (bufflen2 >= G_SENDBUFFER)
 		{
-			if (!sendall(allsock,buff2,G_SENDBUFFER,0)) return false;
+			if (!SendAll(allsock,buff2,G_SENDBUFFER)) return false;
 			//				vnclog.Print(LL_SOCKERR, VNCLOG("SEND 1 %i\n") ,G_SENDBUFFER);
 			buff2+=G_SENDBUFFER;
 			bufflen2-=G_SENDBUFFER;
@@ -1440,7 +1440,7 @@ VSocket::SendSock(const char *buff, const VCard bufflen, SOCKET allsock)
 	memcpy(queuebuffer+queuebuffersize,buff2,bufflen2);
 	queuebuffersize+=bufflen2;
 	if (queuebuffersize > 0) {
-		if (!sendall(allsock,queuebuffer,queuebuffersize,0)) 
+		if (!SendAll(allsock,queuebuffer,queuebuffersize)) 
 			return false;
 	}
 	//	vnclog.Print(LL_SOCKERR, VNCLOG("SEND 2 %i\n") ,queuebuffersize);
@@ -1463,7 +1463,7 @@ VSocket::SendIPV4(const char *buff, const VCard bufflen)
 	if (newsize >= G_SENDBUFFER)
 	{
 		    memcpy(queuebuffer+queuebuffersize,buff2,G_SENDBUFFER-queuebuffersize);
-			if (!sendall(sock,queuebuffer,G_SENDBUFFER,0)) return FALSE;
+			if (!SendAll(sock,queuebuffer,G_SENDBUFFER)) return FALSE;
 //			vnclog.Print(LL_SOCKERR, VNCLOG("SEND  %i\n") ,G_SENDBUFFER);
 			buff2+=(G_SENDBUFFER-queuebuffersize);
 			bufflen2-=(G_SENDBUFFER-queuebuffersize);
@@ -1471,7 +1471,7 @@ VSocket::SendIPV4(const char *buff, const VCard bufflen)
 			// adzm 2010-09 - flush as soon as we have a full buffer, not if we have exceeded it.
 			while (bufflen2 >= G_SENDBUFFER)
 			{
-				if (!sendall(sock,buff2,G_SENDBUFFER,0)) return false;
+				if (!SendAll(sock,buff2,G_SENDBUFFER)) return false;
 //				vnclog.Print(LL_SOCKERR, VNCLOG("SEND 1 %i\n") ,G_SENDBUFFER);
 				buff2+=G_SENDBUFFER;
 				bufflen2-=G_SENDBUFFER;
@@ -1480,7 +1480,7 @@ VSocket::SendIPV4(const char *buff, const VCard bufflen)
 	memcpy(queuebuffer+queuebuffersize,buff2,bufflen2);
 	queuebuffersize+=bufflen2;
 	if (queuebuffersize > 0) {
-		if (!sendall(sock,queuebuffer,queuebuffersize,0)) 
+		if (!SendAll(sock,queuebuffer,queuebuffersize)) 
 			return false;
 	}
 //	vnclog.Print(LL_SOCKERR, VNCLOG("SEND 2 %i\n") ,queuebuffersize);
@@ -1522,7 +1522,7 @@ VSocket::SendQueuedSock(const char *buff, const VCard bufflen, SOCKET allsock)
 		m_LastSentTick = GetTickCount();
 
 		memcpy(queuebuffer+queuebuffersize,buff2,G_SENDBUFFER-queuebuffersize);
-		if (!sendall(allsock,queuebuffer,G_SENDBUFFER,0)) return FALSE;
+		if (!SendAll(allsock,queuebuffer,G_SENDBUFFER)) return FALSE;
 		//	vnclog.Print(LL_SOCKERR, VNCLOG("SEND Q  %i\n") ,G_SENDBUFFER);
 		buff2+=(G_SENDBUFFER-queuebuffersize);
 		bufflen2-=(G_SENDBUFFER-queuebuffersize);
@@ -1531,7 +1531,7 @@ VSocket::SendQueuedSock(const char *buff, const VCard bufflen, SOCKET allsock)
 		// adzm 2010-09 - flush as soon as we have a full buffer, not if we have exceeded it.
 		while (bufflen2 >= G_SENDBUFFER)
 		{
-			if (!sendall(allsock,buff2,G_SENDBUFFER,0)) return false;				
+			if (!SendAll(allsock,buff2,G_SENDBUFFER)) return false;				
 			//adzm 2010-08-01
 			m_LastSentTick = GetTickCount();
 			//	vnclog.Print(LL_SOCKERR, VNCLOG("SEND Q  %i\n") ,G_SENDBUFFER);
@@ -1559,7 +1559,7 @@ VSocket::SendQueuedIPV4(const char *buff, const VCard bufflen)
 			m_LastSentTick = GetTickCount();
 
 		    memcpy(queuebuffer+queuebuffersize,buff2,G_SENDBUFFER-queuebuffersize);
-			if (!sendall(sock,queuebuffer,G_SENDBUFFER,0)) return FALSE;
+			if (!SendAll(sock,queuebuffer,G_SENDBUFFER)) return FALSE;
 		//	vnclog.Print(LL_SOCKERR, VNCLOG("SEND Q  %i\n") ,G_SENDBUFFER);
 			buff2+=(G_SENDBUFFER-queuebuffersize);
 			bufflen2-=(G_SENDBUFFER-queuebuffersize);
@@ -1568,7 +1568,7 @@ VSocket::SendQueuedIPV4(const char *buff, const VCard bufflen)
 			// adzm 2010-09 - flush as soon as we have a full buffer, not if we have exceeded it.
 			while (bufflen2 >= G_SENDBUFFER)
 			{
-				if (!sendall(sock,buff2,G_SENDBUFFER,0)) return false;				
+				if (!SendAll(sock,buff2,G_SENDBUFFER)) return false;				
 				//adzm 2010-08-01
 				m_LastSentTick = GetTickCount();
 			//	vnclog.Print(LL_SOCKERR, VNCLOG("SEND Q  %i\n") ,G_SENDBUFFER);
@@ -1934,7 +1934,7 @@ VSocket::ClearQueueSock(SOCKET allsock)
 		//adzm 2010-08-01
 		m_LastSentTick = GetTickCount();
 		//adzm 2010-09 - return a bool in ClearQueue
-		if (!sendall(allsock,queuebuffer,queuebuffersize,0)) 
+		if (!SendAll(allsock,queuebuffer,queuebuffersize)) 
 			return VFalse;
 		queuebuffersize=0;
 	}
@@ -1950,7 +1950,7 @@ VSocket::ClearQueueIPV4()
 	//adzm 2010-08-01
 	m_LastSentTick = GetTickCount();
 	//adzm 2010-09 - return a bool in ClearQueue
-	if (!sendall(sock,queuebuffer,queuebuffersize,0)) 
+	if (!SendAll(sock,queuebuffer,queuebuffersize)) 
 		return VFalse;
 	queuebuffersize=0;
   }
@@ -1994,13 +1994,46 @@ VSocket::ReadIPV4(char *buff, const VCard bufflen)
 }
 
 
+bool
+VSocket::SendAll(SOCKET s, const char* buff, unsigned int bufflen)
+{
+	if (m_tlsCallbacks && m_tlsCallbacks->send)
+		return m_tlsCallbacks->send(buff, static_cast<int>(bufflen));
+	return sendall(s, const_cast<char*>(buff), bufflen, 0);
+}
+
 VInt
-VSocket::Read(char* buff, const VCard bufflen)
+VSocket::SendRaw(const char* buff, const VCard bufflen)
+{
+	SOCKET s = INVALID_SOCKET;
+	if (settings->getIPV6())
+		s = (sock4 != INVALID_SOCKET) ? sock4 : sock6;
+	else
+		s = sock;
+	if (s == INVALID_SOCKET)
+		return -1;
+	return sendall(s, const_cast<char*>(buff), bufflen, 0) ? static_cast<VInt>(bufflen) : -1;
+}
+
+VInt
+VSocket::ReadRaw(char* buff, const VCard bufflen)
 {
 	if (settings->getIPV6())
 		return ReadIPV6(buff, bufflen);
 	else
 		return ReadIPV4(buff, bufflen);
+}
+
+VInt
+VSocket::Read(char* buff, const VCard bufflen)
+{
+	if (m_tlsCallbacks && m_tlsCallbacks->recv) {
+		int got = 0;
+		if (!m_tlsCallbacks->recv(buff, static_cast<int>(bufflen), &got))
+			return got == 0 ? 0 : -1;
+		return got;
+	}
+	return ReadRaw(buff, bufflen);
 }
 ////////////////////////////
 

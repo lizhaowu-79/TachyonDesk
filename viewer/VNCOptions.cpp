@@ -134,6 +134,8 @@ VNCOptions::VNCOptions()
 
 	m_ViewOnly = false;
 	m_fileMode = false;
+	m_agentDaemon = false;
+	m_agentMode = false;
 	m_FullScreen = false;
 	m_SavePos = false;
 	m_SaveSize = false;
@@ -329,6 +331,8 @@ VNCOptions& VNCOptions::operator=(VNCOptions& s)
 
 	m_ViewOnly = s.m_ViewOnly;
 	m_fileMode = s.m_fileMode;
+	m_agentDaemon = s.m_agentDaemon;
+	m_agentMode = s.m_agentMode;
 	m_NoStatus = s.m_NoStatus;
 	m_FullScreen = s.m_FullScreen;
 	m_SavePos = s.m_SavePos;
@@ -611,6 +615,9 @@ void VNCOptions::SetFromCommandLine(LPTSTR szCmdLine) {
 		}
 		else if (SwitchMatch(args[j], _T("filemode"))) {
 			m_fileMode = true;
+		}
+		else if (SwitchMatch(args[j], _T("agentd"))) {
+			m_agentDaemon = true;
 		}
 		else if (SwitchMatch(args[j], _T("nostatus"))) {
 			m_NoStatus = true;

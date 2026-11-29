@@ -265,6 +265,10 @@ public:
   };
   void SetTLSCallbacks(TLSCallbacks* cb) { m_tlsCallbacks = cb; }
   TLSCallbacks* GetTLSCallbacks() const  { return m_tlsCallbacks; }
+  // Raw unencrypted socket I/O used exclusively by SchannelTLS itself
+  VInt SendRaw(const char* buff, const VCard bufflen);
+  VInt ReadRaw(char* buff, const VCard bufflen);
+  bool SendAll(SOCKET s, const char* buff, unsigned int bufflen);
 
   //adzm 2010-05-10
   IIntegratedPlugin* GetIntegratedPlugin() { return m_pIntegratedPluginInterface; };

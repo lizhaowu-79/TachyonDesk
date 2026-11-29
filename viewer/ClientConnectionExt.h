@@ -19,6 +19,7 @@
 class ClientConnection;
 namespace fileclip { class FileClipboard; }
 namespace fileman { class FileManClient; }
+namespace agentclient { class AgentClient; }
 
 class ViewerExtChannel : public extmsg::ExtChannel {
 public:
@@ -39,6 +40,8 @@ public:
 	void Shutdown();
 	// File manager requests (channel kChFiles); never null.
 	fileman::FileManClient* Files() { return m_files.get(); }
+	// AI Agent requests (channel kChAgent); never null.
+	agentclient::AgentClient* Agent() { return m_agent.get(); }
 
 protected:
 	bool WriteFrame(const uint8_t header[extmsg::kHeaderSize],
@@ -52,4 +55,6 @@ private:
 	std::unique_ptr<fileclip::FileClipboard> m_fileClip;
 	// File manager client (channel kChFiles), used by the file transfer window.
 	std::unique_ptr<fileman::FileManClient> m_files;
+	// AI Agent client (channel kChAgent), used by AgentHub.
+	std::unique_ptr<agentclient::AgentClient> m_agent;
 };

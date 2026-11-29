@@ -36,6 +36,16 @@ public:
     // Delete a stored MS-Logon credential.
     static bool DeleteMsLogonPassword(const wchar_t* host, int port);
 
+    // Optional per-machine secrets keyed by machine alias (never stored in machines.ini):
+    // Key: "tachyondesk:machine-vnc:<alias>" / "tachyondesk:agent-token:<alias>"
+    static bool ReadMachinePassword(const wchar_t* alias, char* outPassword, size_t outPasswordSize);
+    static bool WriteMachinePassword(const wchar_t* alias, const char* password);
+    static bool DeleteMachinePassword(const wchar_t* alias);
+
+    static bool ReadAgentToken(const wchar_t* alias, char* outToken, size_t outTokenSize);
+    static bool WriteAgentToken(const wchar_t* alias, const char* token);
+    static bool DeleteAgentToken(const wchar_t* alias);
+
     // Internal helper exposed for use by static helpers in CredentialManager.cpp.
     static void BuildTargetName(const wchar_t* prefix, const wchar_t* host, int port,
                                 wchar_t* target, size_t targetSize);

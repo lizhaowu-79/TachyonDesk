@@ -66,6 +66,9 @@ public:
 	// File transfer only: no remote screen, just the file transfer window
 	// (connect dialog option, /filemode). Not saved in profiles.
 	bool	m_fileMode;
+	// AI Agent multi-machine Hub daemon mode (/agentd) and per-connection headless mode.
+	bool	m_agentDaemon;
+	bool	m_agentMode;
 	bool	m_NoStatus;
 	bool	m_NoHotKeys;
 	bool	m_FullScreen;

@@ -593,6 +593,37 @@ private:
 	static UINT AudioEventMessage();
 	bool SendAudioMessage(uint8_t subtype, const std::vector<uint8_t>& payload);
 	void ToggleRemoteAudio();
+
+public:
+	// AI Agent Hub integration helpers (docs/agent-design.md §3.3).
+	ViewerExtChannel* ExtChannel() { return m_ext.get(); }
+	bool IsAgentConnected() const { return m_running && m_sock != INVALID_SOCKET && !m_bKillThread; }
+	bool IsAgentClosed() const { return m_sock == INVALID_SOCKET || m_bKillThread; }
+	void SetAgentHidden(bool hidden);
+	bool IsAgentHidden() const { return m_agentHidden.load(); }
+	int DesktopWidth() const { return m_si.framebufferWidth; }
+	int DesktopHeight() const { return m_si.framebufferHeight; }
+	bool IsWindowLocked() const { return m_windowActive.load(); }
+	uint64_t LockedWindowHandle() const { return m_windowHandle; }
+	bool CaptureAgentFramebuffer(std::vector<uint8_t>& outBgra, int& outW, int& outH, bool requestFresh = true);
+	void SendAgentPointer(int x, int y, int buttonMask);
+	void SendAgentKey(CARD32 key, bool down);
+	bool ListAgentWindows(std::vector<window::Entry>& out, int timeoutMs = 5000);
+	bool LockAgentWindow(uint64_t hwnd);
+	void UnlockAgentWindow();
+	void CloseAgentConnection();
+	void NotifyAgentHighlight(int remoteX, int remoteY);
+	void SetAgentHumanOverrideCallback(std::function<void()> cb);
+
+private:
+	void DrawAgentHighlightOverlay(HDC hdc);
+	std::atomic<bool> m_agentHidden{false};
+	std::atomic<bool> m_agentListingWindows{false};
+	HANDLE m_agentListEvent = nullptr;
+	std::atomic<int> m_agentHlX{-1};
+	std::atomic<int> m_agentHlY{-1};
+	std::atomic<uint64_t> m_agentHlExpire{0};
+	std::function<void()> m_onHumanOverride;
 	void StopRemoteAudio(bool tellServer);
 	void OnAudioEvent(WPARAM statusCode);
 	void ResetAudioState();

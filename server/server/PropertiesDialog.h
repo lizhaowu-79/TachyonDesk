@@ -21,7 +21,11 @@ class PropertiesDialog
 {
 private:
 	HWND hTabControl, hTabAuthentication, hTabIncoming, hTabInput, hTabMisc, hTabNotifications,
-		hTabNetwork, hTabRules, hTabCapture, hTabLog, hTabAdministration, hTabService;
+		hTabNetwork, hTabRules, hTabCapture, hTabLog, hTabAdministration, hTabService, hTabAgent = NULL;
+	int m_agentTabIndex = -1;
+	HWND CreateAgentTab(HWND parent, const RECT& rc);
+	void SaveAgentTab();
+	static LRESULT CALLBACK AgentTabProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 	BOOL		m_dlgvisible;
 	BOOL bConnectSock = true;
 	int ListPlugins(HWND hComboBox);

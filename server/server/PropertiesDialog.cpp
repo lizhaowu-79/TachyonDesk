@@ -155,6 +155,10 @@ bool PropertiesDialog::InitDialog(HWND hwnd)
 		TabCtrl_InsertItem(hTabControl, 9, &item);
 	}
 
+	m_agentTabIndex = TabCtrl_GetItemCount(hTabControl);
+	item.pszText = "Agent/TLS";
+	TabCtrl_InsertItem(hTabControl, m_agentTabIndex, &item);
+
 	hTabAuthentication = CreateDialogParam(hInstResDLL,
 		MAKEINTRESOURCE(IDD_FORM_AUTHENTICATION),
 		hwnd,
@@ -246,7 +250,8 @@ bool PropertiesDialog::InitDialog(HWND hwnd)
 		SWP_HIDEWINDOW);
 	SetWindowPos(hTabService, HWND_TOP, rc.left, rc.top,
 		rc.right - rc.left, rc.bottom - rc.top,
-		SWP_HIDEWINDOW);	
+		SWP_HIDEWINDOW);
+	hTabAgent = CreateAgentTab(hwnd, rc);
 	return TRUE;
 };
 int PropertiesDialog::HandleNotify(HWND hwndDlg, WPARAM wParam, LPARAM lParam)
@@ -308,7 +313,13 @@ int PropertiesDialog::HandleNotify(HWND hwndDlg, WPARAM wParam, LPARAM lParam)
 					ShowWindow(hTabService, SW_SHOW);
 					SetFocus(hTabService);
 				}
-				return 0;				
+				return 0;
+			default:
+				if (i == m_agentTabIndex && hTabAgent) {
+					ShowWindow(hTabAgent, SW_SHOW);
+					SetFocus(hTabAgent);
+				}
+				return 0;
 			}
 			return 0;
 		}
@@ -356,6 +367,11 @@ int PropertiesDialog::HandleNotify(HWND hwndDlg, WPARAM wParam, LPARAM lParam)
 				}
 				else if (standalone) {
 					ShowWindow(hTabService, SW_HIDE);
+				}
+				break;
+			default:
+				if (i == m_agentTabIndex && hTabAgent) {
+					ShowWindow(hTabAgent, SW_HIDE);
 				}
 				break;
 			}
@@ -2345,6 +2361,7 @@ void PropertiesDialog::onApply(HWND hwnd)
 	SendMessage(hTabLog, WM_COMMAND, IDC_APPLY, 0);
 	SendMessage(hTabAdministration, WM_COMMAND, IDC_APPLY, 0);
 	SendMessage(hTabService, WM_COMMAND, IDC_APPLY, 0);
+	SaveAgentTab();
 #ifndef SC_20
 	settings->save();
 #endif // SC_20	
@@ -2362,6 +2379,7 @@ void PropertiesDialog::onOK(HWND hwnd)
 	SendMessage(hTabLog, WM_COMMAND, IDOK, 0);
 	SendMessage(hTabAdministration, WM_COMMAND, IDOK, 0);
 	SendMessage(hTabService, WM_COMMAND, IDOK, 0);
+	SaveAgentTab();
 
 #ifndef SC_20
 	settings->save();
@@ -2378,6 +2396,10 @@ void PropertiesDialog::onOK(HWND hwnd)
 	DestroyWindow(hTabLog);
 	DestroyWindow(hTabAdministration);
 	DestroyWindow(hTabService);
+	if (hTabAgent) {
+		DestroyWindow(hTabAgent);
+		hTabAgent = NULL;
+	}
 	EndDialog(hwnd, TRUE);
 }
 void PropertiesDialog::onCancel(HWND hwnd)
@@ -2404,6 +2426,10 @@ void PropertiesDialog::onCancel(HWND hwnd)
 	DestroyWindow(hTabLog);
 	DestroyWindow(hTabAdministration);
 	DestroyWindow(hTabService);
+	if (hTabAgent) {
+		DestroyWindow(hTabAgent);
+		hTabAgent = NULL;
+	}
 	EndDialog(hwnd, FALSE);
 }
 
@@ -2509,5 +2535,203 @@ void PropertiesDialog::setServiceStatusText(HWND hwnd)
 	}
 #endif	
 }
+
+namespace {
+
+enum AgentTabControlId : int {
+	kIdRfbTlsEnable        = 41001,
+	kIdRfbTlsRequire       = 41002,
+	kIdAgentEnabled        = 41010,
+	kIdAgentAllowShell     = 41011,
+	kIdAgentRequireEnc     = 41012,
+	kIdAgentUnicode        = 41013,
+	kIdAgentWinAction      = 41014,
+	kIdAgentClipboard      = 41015,
+	kIdAgentUiTree         = 41016,
+	kIdAgentKillDisc       = 41017,
+	kIdAgentAuditLog       = 41018,
+	kIdAgentTokenEdit      = 41019,
+	kIdAgentTokenShow      = 41020,
+	kIdAgentMaxShellsEdit  = 41021,
+};
+
+void UpdateAgentTabStates(HWND page)
+{
+	if (!page) return;
+	const BOOL rfbTlsOn = (SendDlgItemMessageW(page, kIdRfbTlsEnable, BM_GETCHECK, 0, 0) == BST_CHECKED);
+	EnableWindow(GetDlgItem(page, kIdRfbTlsRequire), rfbTlsOn);
+
+	const BOOL agentOn = (SendDlgItemMessageW(page, kIdAgentEnabled, BM_GETCHECK, 0, 0) == BST_CHECKED);
+	const int agentChildren[] = {
+		kIdAgentAllowShell, kIdAgentRequireEnc, kIdAgentUnicode, kIdAgentWinAction,
+		kIdAgentClipboard, kIdAgentUiTree, kIdAgentKillDisc, kIdAgentAuditLog,
+		kIdAgentTokenEdit, kIdAgentTokenShow, kIdAgentMaxShellsEdit
+	};
+	for (int id : agentChildren)
+		EnableWindow(GetDlgItem(page, id), agentOn);
+}
+
+} // namespace
+
+LRESULT CALLBACK PropertiesDialog::AgentTabProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+	if (msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORBTN) {
+		HDC hdc = reinterpret_cast<HDC>(wp);
+		SetBkMode(hdc, TRANSPARENT);
+		return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));
+	}
+	if (msg == WM_COMMAND) {
+		const int id = LOWORD(wp);
+		if (id == kIdRfbTlsEnable || id == kIdAgentEnabled) {
+			UpdateAgentTabStates(hwnd);
+			return 0;
+		}
+		if (id == kIdAgentTokenShow) {
+			const BOOL show = (SendDlgItemMessageW(hwnd, kIdAgentTokenShow, BM_GETCHECK, 0, 0) == BST_CHECKED);
+			HWND hEdit = GetDlgItem(hwnd, kIdAgentTokenEdit);
+			SendMessageW(hEdit, EM_SETPASSWORDCHAR, show ? 0 : L'*', 0);
+			InvalidateRect(hEdit, nullptr, TRUE);
+			return 0;
+		}
+	}
+	return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+HWND PropertiesDialog::CreateAgentTab(HWND parent, const RECT& rc)
+{
+	HINSTANCE hInst = GetModuleHandleW(nullptr);
+	static bool classRegistered = false;
+	if (!classRegistered) {
+		WNDCLASSW wc = {};
+		wc.lpfnWndProc = AgentTabProc;
+		wc.hInstance = hInst;
+		wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+		wc.lpszClassName = L"TachyonDeskAgentTabPage";
+		RegisterClassW(&wc);
+		classRegistered = true;
+	}
+
+	const int w = rc.right - rc.left;
+	const int h = rc.bottom - rc.top;
+	HWND page = CreateWindowExW(
+		WS_EX_CONTROLPARENT, L"TachyonDeskAgentTabPage", L"",
+		WS_CHILD | WS_CLIPCHILDREN,
+		rc.left, rc.top, w, h, parent, nullptr, hInst, nullptr);
+	if (!page)
+		return NULL;
+
+	HFONT hFont = reinterpret_cast<HFONT>(SendMessageW(parent, WM_GETFONT, 0, 0));
+	if (!hFont)
+		hFont = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+
+	auto addCtrl = [&](const wchar_t* cls, const wchar_t* text, DWORD style, DWORD exStyle,
+	                   int x, int y, int cx, int cy, int id) -> HWND {
+		HWND c = CreateWindowExW(exStyle, cls, text, WS_CHILD | WS_VISIBLE | style,
+			x, y, cx, cy, page, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), hInst, nullptr);
+		if (c) SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(hFont), FALSE);
+		return c;
+	};
+	auto addCheck = [&](const wchar_t* text, int x, int y, int cx, int id, bool checked) {
+		HWND c = addCtrl(L"BUTTON", text, BS_AUTOCHECKBOX | WS_TABSTOP, 0, x, y, cx, 20, id);
+		if (c) SendMessageW(c, BM_SETCHECK, checked ? BST_CHECKED : BST_UNCHECKED, 0);
+	};
+
+	const int pad = 12;
+	const int fullW = (w > 2 * pad) ? (w - 2 * pad) : 340;
+	const int halfW = (fullW - 24) / 2;
+
+	// Group 1: RFB Port TLS (VeNCrypt 0.2 / SChannel)
+	addCtrl(L"BUTTON", L"RFB Port TLS Encryption (VeNCrypt / SChannel)", BS_GROUPBOX, 0,
+		pad, 8, fullW, 68, 0);
+	addCheck(L"Enable RFB Port TLS (auto self-signed cert if thumbprint empty)",
+		pad + 12, 28, fullW - 24, kIdRfbTlsEnable, settings->getEnableRfbTLS() != 0);
+	addCheck(L"Require RFB TLS (refuse plaintext VNC clients)",
+		pad + 28, 50, fullW - 40, kIdRfbTlsRequire, settings->getRequireRfbTLS() != 0);
+
+	// Group 2: AI Agent Remote Control ([agent])
+	addCtrl(L"BUTTON", L"AI Agent Remote Control ([agent])", BS_GROUPBOX, 0,
+		pad, 84, fullW, 212, 0);
+	addCheck(L"Enable AI Agent Channel (kChAgent)",
+		pad + 12, 104, fullW - 24, kIdAgentEnabled, settings->getAgentEnabled());
+	addCheck(L"Allow Remote Shell Execution",
+		pad + 12, 126, halfW, kIdAgentAllowShell, settings->getAgentAllowShell());
+	addCheck(L"Require Encryption for Shell",
+		pad + 16 + halfW, 126, halfW, kIdAgentRequireEnc, settings->getAgentRequireEncryption());
+
+	addCheck(L"Allow Unicode Text Input",
+		pad + 12, 148, halfW, kIdAgentUnicode, settings->getAgentAllowUnicodeInput());
+	addCheck(L"Allow Window Actions",
+		pad + 16 + halfW, 148, halfW, kIdAgentWinAction, settings->getAgentAllowWindowAction());
+
+	addCheck(L"Allow Remote Clipboard",
+		pad + 12, 170, halfW, kIdAgentClipboard, settings->getAgentAllowClipboard());
+	addCheck(L"Allow UI Automation Tree",
+		pad + 16 + halfW, 170, halfW, kIdAgentUiTree, settings->getAgentAllowUiTree());
+
+	addCheck(L"Kill Shell Jobs on Disconnect",
+		pad + 12, 192, halfW, kIdAgentKillDisc, settings->getAgentKillShellsOnDisconnect());
+	addCheck(L"Write Audit Log (JSONL)",
+		pad + 16 + halfW, 192, halfW, kIdAgentAuditLog, settings->getAgentAuditLog());
+
+	// AgentToken (optional secondary auth)
+	addCtrl(L"STATIC", L"AgentToken (optional):", SS_LEFT, 0,
+		pad + 12, 222, 130, 18, 0);
+	HWND hTok = addCtrl(L"EDIT", L"", ES_AUTOHSCROLL | ES_PASSWORD | WS_TABSTOP, WS_EX_CLIENTEDGE,
+		pad + 144, 219, fullW - 224, 22, kIdAgentTokenEdit);
+	if (hTok && settings->getAgentToken() && settings->getAgentToken()[0]) {
+		wchar_t wtok[256] = {};
+		MultiByteToWideChar(CP_UTF8, 0, settings->getAgentToken(), -1, wtok, ARRAYSIZE(wtok));
+		SetWindowTextW(hTok, wtok);
+	}
+	addCheck(L"Show", pad + fullW - 72, 220, 60, kIdAgentTokenShow, false);
+
+	// Max Concurrent Shells
+	addCtrl(L"STATIC", L"Max Concurrent Shells:", SS_LEFT, 0,
+		pad + 12, 252, 130, 18, 0);
+	HWND hMax = addCtrl(L"EDIT", L"", ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE,
+		pad + 144, 249, 60, 22, kIdAgentMaxShellsEdit);
+	if (hMax) {
+		wchar_t numBuf[16] = {};
+		_snwprintf_s(numBuf, _TRUNCATE, L"%d", settings->getAgentMaxConcurrentShells());
+		SetWindowTextW(hMax, numBuf);
+	}
+
+	UpdateAgentTabStates(page);
+	return page;
+}
+
+void PropertiesDialog::SaveAgentTab()
+{
+	if (!hTabAgent || !IsWindow(hTabAgent))
+		return;
+	auto isChecked = [&](int id) {
+		return SendDlgItemMessageW(hTabAgent, id, BM_GETCHECK, 0, 0) == BST_CHECKED;
+	};
+
+	settings->setEnableRfbTLS(isChecked(kIdRfbTlsEnable) ? TRUE : FALSE);
+	settings->setRequireRfbTLS(isChecked(kIdRfbTlsRequire) ? TRUE : FALSE);
+
+	settings->setAgentEnabled(isChecked(kIdAgentEnabled));
+	settings->setAgentAllowShell(isChecked(kIdAgentAllowShell));
+	settings->setAgentRequireEncryption(isChecked(kIdAgentRequireEnc));
+	settings->setAgentAllowUnicodeInput(isChecked(kIdAgentUnicode));
+	settings->setAgentAllowWindowAction(isChecked(kIdAgentWinAction));
+	settings->setAgentAllowClipboard(isChecked(kIdAgentClipboard));
+	settings->setAgentAllowUiTree(isChecked(kIdAgentUiTree));
+	settings->setAgentKillShellsOnDisconnect(isChecked(kIdAgentKillDisc));
+	settings->setAgentAuditLog(isChecked(kIdAgentAuditLog));
+
+	wchar_t wtok[256] = {};
+	GetWindowTextW(GetDlgItem(hTabAgent, kIdAgentTokenEdit), wtok, ARRAYSIZE(wtok));
+	char utok[256] = {};
+	WideCharToMultiByte(CP_UTF8, 0, wtok, -1, utok, sizeof(utok) - 1, nullptr, nullptr);
+	settings->setAgentToken(utok);
+
+	BOOL okInt = FALSE;
+	UINT maxShells = GetDlgItemInt(hTabAgent, kIdAgentMaxShellsEdit, &okInt, FALSE);
+	if (okInt)
+		settings->setAgentMaxConcurrentShells(static_cast<int>(maxShells));
+}
+
 
 

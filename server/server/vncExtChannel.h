@@ -22,6 +22,7 @@ namespace fileman { class FileManServer; }
 class vncVideoStreamer;
 class vncWindowSession;
 class vncAudioStreamer;
+class vncAgentServer;
 
 class vncClient;
 class VSocket;
@@ -77,6 +78,8 @@ private:
 	std::unique_ptr<vncAudioStreamer> m_audio;
 	// File manager (channel kChFiles); null if file transfer is not allowed.
 	std::unique_ptr<fileman::FileManServer> m_files;
+	// AI Agent control (channel kChAgent); null if [agent] AgentEnabled=0.
+	std::unique_ptr<vncAgentServer> m_agent;
 };
 
 // When the server runs as a service (LocalSystem in the user's session), the

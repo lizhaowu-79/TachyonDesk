@@ -295,6 +295,27 @@ void SettingsManager::load()
  iniFile.ReadString("auto_reverse", "AutoReverseRepeaterHost", m_autoReverseRepeaterHost, MAX_HOST_NAME_LEN);
  iniFile.ReadString("auto_reverse", "AutoReverseId", m_autoReverseId, 64);
 
+ m_agentEnabled = iniFile.ReadInt("agent", "AgentEnabled", 0) != 0;
+ m_agentAllowShell = iniFile.ReadInt("agent", "AllowShell", 0) != 0;
+ m_agentAllowUnicodeInput = iniFile.ReadInt("agent", "AllowUnicodeInput", 1) != 0;
+ m_agentAllowWindowAction = iniFile.ReadInt("agent", "AllowWindowAction", 1) != 0;
+ m_agentAllowClipboard = iniFile.ReadInt("agent", "AllowClipboard", 1) != 0;
+ m_agentAllowUiTree = iniFile.ReadInt("agent", "AllowUiTree", 1) != 0;
+ m_agentRequireEncryption = iniFile.ReadInt("agent", "RequireEncryption", 1) != 0;
+ m_agentToken[0] = '\0';
+ iniFile.ReadString("agent", "AgentToken", m_agentToken, static_cast<int>(sizeof(m_agentToken)));
+ m_agentMaxConcurrentShells = iniFile.ReadInt("agent", "MaxConcurrentShells", 4);
+ if (m_agentMaxConcurrentShells < 1) m_agentMaxConcurrentShells = 1;
+ if (m_agentMaxConcurrentShells > 32) m_agentMaxConcurrentShells = 32;
+ {
+	int maxOut = iniFile.ReadInt("agent", "MaxShellOutputBytes", 4 * 1024 * 1024);
+	if (maxOut < 65536) maxOut = 65536;
+	if (maxOut > 16 * 1024 * 1024) maxOut = 16 * 1024 * 1024;
+	m_agentMaxShellOutputBytes = static_cast<uint32_t>(maxOut);
+ }
+ m_agentKillShellsOnDisconnect = iniFile.ReadInt("agent", "KillShellsOnDisconnect", 1) != 0;
+ m_agentAuditLog = iniFile.ReadInt("agent", "AuditLog", 1) != 0;
+
 	m_pref_RemoveWallpaper = iniFile.ReadInt("admin", "RemoveWallpaper", m_pref_RemoveWallpaper);
 	m_pref_RemoveEffects = iniFile.ReadInt("admin", "RemoveEffects", m_pref_RemoveEffects);
 	m_pref_RemoveFontSmoothing = iniFile.ReadInt("admin", "RemoveFontSmoothing", m_pref_RemoveFontSmoothing);
@@ -356,6 +377,8 @@ void SettingsManager::load()
 	m_pref_EnableTLS = iniFile.ReadInt("admin", "EnableTLS", m_pref_EnableTLS);
 	m_pref_TLSPort   = iniFile.ReadInt("admin", "TLSPort",   m_pref_TLSPort);
 	iniFile.ReadString("admin", "TLSCertThumbprint", m_pref_TLSCertThumbprint, sizeof(m_pref_TLSCertThumbprint));
+	m_pref_EnableRfbTLS = iniFile.ReadInt("admin", "EnableRfbTLS", m_pref_EnableRfbTLS);
+	m_pref_RequireRfbTLS = iniFile.ReadInt("admin", "RequireRfbTLS", m_pref_RequireRfbTLS);
 	m_pref_AutoPortSelect = iniFile.ReadInt("admin", "AutoPortSelect", m_pref_AutoPortSelect);
 	m_pref_PortNumber = iniFile.ReadInt("admin", "PortNumber", m_pref_PortNumber);
 	m_pref_HttpPortNumber = iniFile.ReadInt("admin", "HTTPPortNumber", DISPLAY_TO_HPORT(PORT_TO_DISPLAY(m_pref_PortNumber)));
@@ -452,6 +475,19 @@ void SettingsManager::save()
  iniFile.WriteString("auto_reverse", "AutoReverseRepeaterHost", m_autoReverseRepeaterHost);
  iniFile.WriteString("auto_reverse", "AutoReverseId", m_autoReverseId);
 
+ iniFile.WriteInt("agent", "AgentEnabled", m_agentEnabled ? 1 : 0);
+ iniFile.WriteInt("agent", "AllowShell", m_agentAllowShell ? 1 : 0);
+ iniFile.WriteInt("agent", "AllowUnicodeInput", m_agentAllowUnicodeInput ? 1 : 0);
+ iniFile.WriteInt("agent", "AllowWindowAction", m_agentAllowWindowAction ? 1 : 0);
+ iniFile.WriteInt("agent", "AllowClipboard", m_agentAllowClipboard ? 1 : 0);
+ iniFile.WriteInt("agent", "AllowUiTree", m_agentAllowUiTree ? 1 : 0);
+ iniFile.WriteInt("agent", "RequireEncryption", m_agentRequireEncryption ? 1 : 0);
+ iniFile.WriteString("agent", "AgentToken", m_agentToken);
+ iniFile.WriteInt("agent", "MaxConcurrentShells", m_agentMaxConcurrentShells);
+ iniFile.WriteInt("agent", "MaxShellOutputBytes", static_cast<int>(m_agentMaxShellOutputBytes));
+ iniFile.WriteInt("agent", "KillShellsOnDisconnect", m_agentKillShellsOnDisconnect ? 1 : 0);
+ iniFile.WriteInt("agent", "AuditLog", m_agentAuditLog ? 1 : 0);
+
 	if (!getAllowProperties())
 		return;
 
@@ -475,6 +511,8 @@ void SettingsManager::save()
 	iniFile.WriteInt("admin", "EnableTLS", m_pref_EnableTLS);
 	iniFile.WriteInt("admin", "TLSPort",   (int)m_pref_TLSPort);
 	iniFile.WriteString("admin", "TLSCertThumbprint", m_pref_TLSCertThumbprint);
+	iniFile.WriteInt("admin", "EnableRfbTLS", m_pref_EnableRfbTLS);
+	iniFile.WriteInt("admin", "RequireRfbTLS", m_pref_RequireRfbTLS);
 	iniFile.WriteInt("admin", "AutoPortSelect", m_pref_AutoPortSelect);
 	if (!m_pref_AutoPortSelect) {
 		iniFile.WriteInt("admin", "PortNumber", m_pref_PortNumber);

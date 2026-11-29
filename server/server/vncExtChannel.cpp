@@ -18,6 +18,7 @@
 #include "vncVideoStreamer.h"
 #include "vncWindowSession.h"
 #include "vncAudioStreamer.h"
+#include "vncAgentServer.h"
 
 #include <mutex>
 #include <shellapi.h>
@@ -557,6 +558,45 @@ void vncServerExtChannel::OpenForClient()
 		mask |= ChannelBit(kChAudio);
 	}
 
+	// AI Agent remote control (channel kChAgent): opt-in via [agent] AgentEnabled=1.
+	if (settings->getAgentEnabled()) {
+		vncAgentServer::Config acfg;
+		acfg.allowShell = settings->getAgentAllowShell();
+		acfg.allowUnicodeInput = settings->getAgentAllowUnicodeInput();
+		acfg.allowWindowAction = settings->getAgentAllowWindowAction();
+		acfg.allowClipboard = settings->getAgentAllowClipboard();
+		acfg.allowUiTree = settings->getAgentAllowUiTree();
+		acfg.requireEncryption = settings->getAgentRequireEncryption();
+		acfg.connectionEncrypted = m_client->m_socket &&
+			(m_client->m_socket->GetTLSCallbacks() != nullptr || m_client->m_socket->IsUsePluginEnabled());
+		acfg.remoteInputsAllowed = m_client->m_keyboardenabled && m_client->m_pointerenabled;
+		acfg.agentToken = settings->getAgentToken() ? settings->getAgentToken() : "";
+		acfg.maxConcurrentShells = settings->getAgentMaxConcurrentShells();
+		acfg.maxShellOutputBytes = settings->getAgentMaxShellOutputBytes();
+		acfg.killShellsOnDisconnect = settings->getAgentKillShellsOnDisconnect();
+		acfg.auditLog = settings->getAgentAuditLog();
+		const char* peer = m_client->GetClientNameAddress();
+		if (peer)
+			acfg.clientAddress = peer;
+
+		vncAgentServer::Callbacks acb;
+		acb.send = [this](ExtPriority prio, uint8_t subtype, const std::vector<uint8_t>& payload) {
+			return Send(prio, kChAgent, subtype, payload);
+		};
+		acb.log = [this](int level, const std::string& msg) { Log(level, msg); };
+		acb.acquireUserToken = &AcquireFileManagerToken;
+		acb.userTokenRefusedMessage = "nobody is logged on to the server. To run remote shell before anyone logs on, "
+			"turn off \"User impersonation (for Service only)\" under File Transfer in the server settings.";
+		acb.beforeKeyInput = [this] { BeforeWindowKey(); };
+		acb.onAuthTooManyFailures = [this] { m_client->Kill(); };
+
+		m_agent.reset(new vncAgentServer(std::move(acfg), std::move(acb)));
+		SetHandler(kChAgent, [this](uint8_t subtype, std::vector<uint8_t>& payload) {
+			m_agent->OnMessage(subtype, payload);
+		});
+		mask |= ChannelBit(kChAgent);
+	}
+
 	SetLocalChannelMask(mask);
 	Open();
 }
@@ -583,10 +623,14 @@ void vncServerExtChannel::OnNegotiated(uint32_t mask)
 	vnclog.Print(LL_INTINFO, VNCLOG("extension channels negotiated: 0x%x\n"), mask);
 	if (m_fileClip && (mask & ChannelBit(kChFileClip)))
 		m_fileClip->OnConnected();
+	if (m_agent && (mask & ChannelBit(kChAgent)))
+		m_agent->OnConnected();
 }
 
 void vncServerExtChannel::StopEngines()
 {
+	if (m_agent)
+		m_agent->Shutdown();
 	if (m_audio)
 		m_audio->Shutdown();
 	if (m_files)

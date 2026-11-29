@@ -72,6 +72,7 @@ enum ExtChannelId : uint8_t {
 	kChAudio    = 3,
 	kChVideo    = 4,
 	kChFiles    = 5, // file manager (file transfer window, file-only mode)
+	kChAgent    = 6, // AI agent control (shell, unicode input, window actions, clipboard, UIA)
 	kChannelCount
 };
 

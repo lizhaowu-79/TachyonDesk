@@ -323,6 +323,11 @@ void ClientConnection::OnWindowMessage(uint8_t subtype, std::vector<uint8_t>& pa
 			omni_mutex_lock l(m_windowMutex);
 			m_windowList.swap(list);
 		}
+		if (m_agentListingWindows.exchange(false)) {
+			if (m_agentListEvent)
+				SetEvent(m_agentListEvent);
+			break;
+		}
 		PostMessage(m_hwndMain, WindowModeMessage(), kEventList, 0);
 		break;
 	}

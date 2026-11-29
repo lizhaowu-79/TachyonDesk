@@ -267,6 +267,7 @@ bool replaceFile(const char* src, const char* dst)
 }
 #include "Localization.h" // Act : add localization on messages
 #include "vncExtChannel.h"
+#include "SchannelTLS.h"
 typedef BOOL(WINAPI* PGETDISKFREESPACEEX)(LPCSTR, PULARGE_INTEGER, PULARGE_INTEGER, PULARGE_INTEGER);
 
 // vncClient update thread class
@@ -1355,24 +1356,31 @@ BOOL vncClientThread::AuthenticateClient(std::vector<CARD8>& current_auth, bool 
 	{
 		vncPasswd::ToText plain(settings->getPasswd(), settings->getSecure());
 
-		if (!m_auth && m_ms_logon)
-		{
-			// Always advertise both: new viewers pick III, old viewers pick II
-			// When RequireMSLogonIII is set, we accept II but send error message
-			auth_types.push_back(rfbUltraVNC_MsLogonIIIAuth);
-			auth_types.push_back(rfbUltraVNC_MsLogonIIAuth);
-			if (settings->getRequireMSLogonIII()) {
-				vnclog.Print(LL_LOGSCREEN, "Server: Enforcing MS-Logon III (advertising II for proper error message)\n");
-			}
+		const bool offerRfbTls = settings->getEnableRfbTLS() && !m_socket->GetTLSCallbacks();
+		if (offerRfbTls) {
+			auth_types.push_back(rfbVeNCypt);
 		}
-		else
-		{
-			if (m_auth || (strlen(plain) == 0))
+
+		if (!offerRfbTls || !settings->getRequireRfbTLS()) {
+			if (!m_auth && m_ms_logon)
 			{
-				auth_types.push_back(rfbNoAuth);
+				// Always advertise both: new viewers pick III, old viewers pick II
+				// When RequireMSLogonIII is set, we accept II but send error message
+				auth_types.push_back(rfbUltraVNC_MsLogonIIIAuth);
+				auth_types.push_back(rfbUltraVNC_MsLogonIIAuth);
+				if (settings->getRequireMSLogonIII()) {
+					vnclog.Print(LL_LOGSCREEN, "Server: Enforcing MS-Logon III (advertising II for proper error message)\n");
+				}
 			}
-			else {
-				auth_types.push_back(rfbVncAuth);
+			else
+			{
+				if (m_auth || (strlen(plain) == 0))
+				{
+					auth_types.push_back(rfbNoAuth);
+				}
+				else {
+					auth_types.push_back(rfbVncAuth);
+				}
 			}
 		}
 	}
@@ -1456,6 +1464,10 @@ BOOL vncClientThread::AuthenticateClient(std::vector<CARD8>& current_auth, bool 
 	case rfbVncAuth:
 		auth_success = AuthVnc(auth_message);
 		vnclog.Print(LL_LOGSCREEN, "Vnc password success = %d", auth_success);
+		break;
+	case rfbVeNCypt:
+		auth_success = AuthVeNCrypt(auth_message);
+		vnclog.Print(LL_LOGSCREEN, "VeNCrypt TLS auth success = %d", auth_success);
 		break;
 	case rfbNoAuth:
 		auth_success = TRUE;
@@ -2054,6 +2066,101 @@ vncClientThread::AuthMsLogonReject(std::string& auth_message)
 	
 	// Always return FALSE (reject)
 	return FALSE;
+}
+
+BOOL vncClientThread::AuthVeNCrypt(std::string& auth_message)
+{
+	// VeNCrypt 0.2 sub-types matching viewer/ClientConnectionTLS.cpp
+	constexpr CARD32 kSecTypeX509None = 260;
+	constexpr CARD32 kSecTypeX509Vnc  = 261;
+
+	// 1. Version negotiation (server advertises 0.2 = 0x0002 big-endian)
+	CARD16 srvVer = Swap16IfLE(0x0002);
+	if (!m_socket->SendExact(reinterpret_cast<const char*>(&srvVer), sizeof(srvVer)))
+		return FALSE;
+
+	CARD16 cliVer = 0;
+	if (!m_socket->ReadExact(reinterpret_cast<char*>(&cliVer), sizeof(cliVer)))
+		return FALSE;
+	cliVer = Swap16IfLE(cliVer);
+	if (cliVer < 0x0002) {
+		CARD8 status = 1; // unsupported
+		m_socket->SendExact(reinterpret_cast<const char*>(&status), sizeof(status));
+		auth_message = "VeNCrypt version unsupported";
+		return FALSE;
+	}
+	{
+		CARD8 status = 0; // supported
+		if (!m_socket->SendExact(reinterpret_cast<const char*>(&status), sizeof(status)))
+			return FALSE;
+	}
+
+	// 2. Offer single X.509 TLS sub-type based on whether VNC password is required
+	vncPasswd::ToText plain(settings->getPasswd(), settings->getSecure());
+	const bool needVncAuth = (!m_auth && strlen(plain) > 0);
+	const CARD32 offeredSub = needVncAuth ? kSecTypeX509Vnc : kSecTypeX509None;
+
+	CARD8 count = 1;
+	CARD32 subNet = Swap32IfLE(offeredSub);
+	if (!m_socket->SendExactQueue(reinterpret_cast<const char*>(&count), sizeof(count)) ||
+		!m_socket->SendExact(reinterpret_cast<const char*>(&subNet), sizeof(subNet)))
+		return FALSE;
+
+	CARD32 chosenNet = 0;
+	if (!m_socket->ReadExact(reinterpret_cast<char*>(&chosenNet), sizeof(chosenNet)))
+		return FALSE;
+	const CARD32 chosen = Swap32IfLE(chosenNet);
+	if (chosen != offeredSub) {
+		CARD8 ack = 0;
+		m_socket->SendExact(reinterpret_cast<const char*>(&ack), sizeof(ack));
+		auth_message = "VeNCrypt sub-type mismatch";
+		return FALSE;
+	}
+	{
+		CARD8 ack = 1; // proceed to TLS handshake
+		if (!m_socket->SendExact(reinterpret_cast<const char*>(&ack), sizeof(ack)))
+			return FALSE;
+	}
+
+	// 3. Load or auto-generate self-signed certificate and run SChannel TLS handshake
+	auto tls = std::make_unique<SchannelTLS>();
+	const char* thumb = settings->getTLSCertThumbprint();
+	bool certOk = (thumb && strlen(thumb) == 40) && tls->LoadCertByThumbprint(thumb);
+	if (!certOk) {
+		char newThumb[41] = {};
+		if (!tls->EnsureSelfSignedCert(newThumb)) {
+			vnclog.Print(LL_CONNERR, VNCLOG("RFB TLS: failed to load or generate certificate\n"));
+			auth_message = "Server TLS certificate unavailable";
+			return FALSE;
+		}
+		settings->setTLSCertThumbprint(newThumb);
+		settings->save();
+	}
+
+	if (!tls->ServerHandshake(m_socket)) {
+		vnclog.Print(LL_CONNERR, VNCLOG("RFB TLS: ServerHandshake failed\n"));
+		auth_message = "TLS handshake failed";
+		return FALSE;
+	}
+
+	// 4. Attach TLS callbacks to VSocket — all subsequent RFB & rfbExtMsg traffic is encrypted
+	m_client->m_rfbTls = std::move(tls);
+	SchannelTLS* tlsRaw = m_client->m_rfbTls.get();
+	VSocket* sockRaw = m_socket;
+	m_client->m_rfbTlsCallbacks.send = [tlsRaw, sockRaw](const char* buf, int len) -> bool {
+		return tlsRaw->Send(sockRaw, buf, len);
+	};
+	m_client->m_rfbTlsCallbacks.recv = [tlsRaw, sockRaw](char* buf, int len, int* got) -> bool {
+		return tlsRaw->Recv(sockRaw, buf, len, got);
+	};
+	m_socket->SetTLSCallbacks(&m_client->m_rfbTlsCallbacks);
+	vnclog.Print(LL_INTINFO, VNCLOG("RFB TLS: Schannel TLS session established (sub-type %u)\n"),
+		static_cast<unsigned>(offeredSub));
+
+	// 5. Inner authentication over the now-encrypted TLS stream
+	if (needVncAuth)
+		return AuthVnc(auth_message);
+	return TRUE;
 }
 
 BOOL vncClientThread::AuthVnc(std::string& auth_message)
@@ -5331,6 +5438,11 @@ vncClient::~vncClient()
 	// is gone before any member it uses is destroyed.
 	if (m_extChannel)
 		m_extChannel->Stop();
+	if (m_socket && m_rfbTls) {
+		m_socket->SetTLSCallbacks(nullptr);
+		m_rfbTls->Shutdown(m_socket);
+		m_rfbTls.reset();
+	}
 	vnclog.Print(LL_INTINFO, VNCLOG("~vncClient() executing...\n"));
 
 	// Modif sf@2002 - Text Chat

@@ -17,6 +17,7 @@
 #include <security.h>
 #include <schannel.h>
 #include <ncrypt.h>
+#include <mutex>
 #include <vector>
 
 // Forward declaration
@@ -84,4 +85,6 @@ private:
     std::vector<BYTE>       m_rawBuf;
     // Decrypted plaintext buffered for Recv()
     std::vector<BYTE>       m_plainBuf;
+    // Serializes concurrent TLS record encryption/writes on RFB connections
+    std::mutex              m_sendMutex;
 };

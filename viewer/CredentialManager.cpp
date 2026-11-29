@@ -217,3 +217,91 @@ bool CredentialManager::DeleteMsLogonPassword(const wchar_t* host, int port)
 
     return (CredDeleteW(target, CRED_TYPE_GENERIC, 0) != FALSE);
 }
+
+static bool ReadGenericAliasSecret(const wchar_t* prefix, const wchar_t* alias,
+                                   char* outBuf, size_t outBufSize)
+{
+    if (!alias || !outBuf || outBufSize == 0)
+        return false;
+    wchar_t target[CRED_MAX_GENERIC_TARGET_NAME_LENGTH];
+    _snwprintf_s(target, _countof(target), _TRUNCATE, L"tachyondesk:%s:%s", prefix, alias);
+
+    PCREDENTIALW pcred = nullptr;
+    if (!CredReadW(target, CRED_TYPE_GENERIC, 0, &pcred))
+        return false;
+
+    bool ok = false;
+    if (pcred && pcred->CredentialBlobSize > 0 && pcred->CredentialBlob)
+    {
+        size_t len = pcred->CredentialBlobSize;
+        if (len < outBufSize)
+        {
+            memcpy(outBuf, pcred->CredentialBlob, len);
+            outBuf[len] = '\0';
+            ok = true;
+        }
+    }
+    if (pcred)
+        CredFree(pcred);
+    return ok;
+}
+
+static bool WriteGenericAliasSecret(const wchar_t* prefix, const wchar_t* alias, const char* secret)
+{
+    if (!alias || !secret)
+        return false;
+    size_t len = strlen(secret);
+    if (len == 0 || len > 512)
+        return false;
+
+    wchar_t target[CRED_MAX_GENERIC_TARGET_NAME_LENGTH];
+    _snwprintf_s(target, _countof(target), _TRUNCATE, L"tachyondesk:%s:%s", prefix, alias);
+
+    CREDENTIALW cred = {};
+    cred.Type = CRED_TYPE_GENERIC;
+    cred.TargetName = target;
+    cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
+    cred.CredentialBlobSize = (DWORD)len;
+    cred.CredentialBlob = (LPBYTE)secret;
+    cred.UserName = L"TachyonDesk";
+    return (CredWriteW(&cred, 0) != FALSE);
+}
+
+static bool DeleteGenericAliasSecret(const wchar_t* prefix, const wchar_t* alias)
+{
+    if (!alias)
+        return false;
+    wchar_t target[CRED_MAX_GENERIC_TARGET_NAME_LENGTH];
+    _snwprintf_s(target, _countof(target), _TRUNCATE, L"tachyondesk:%s:%s", prefix, alias);
+    return (CredDeleteW(target, CRED_TYPE_GENERIC, 0) != FALSE);
+}
+
+bool CredentialManager::ReadMachinePassword(const wchar_t* alias, char* outPassword, size_t outPasswordSize)
+{
+    return ReadGenericAliasSecret(L"machine-vnc", alias, outPassword, outPasswordSize);
+}
+
+bool CredentialManager::WriteMachinePassword(const wchar_t* alias, const char* password)
+{
+    return WriteGenericAliasSecret(L"machine-vnc", alias, password);
+}
+
+bool CredentialManager::DeleteMachinePassword(const wchar_t* alias)
+{
+    return DeleteGenericAliasSecret(L"machine-vnc", alias);
+}
+
+bool CredentialManager::ReadAgentToken(const wchar_t* alias, char* outToken, size_t outTokenSize)
+{
+    return ReadGenericAliasSecret(L"agent-token", alias, outToken, outTokenSize);
+}
+
+bool CredentialManager::WriteAgentToken(const wchar_t* alias, const char* token)
+{
+    return WriteGenericAliasSecret(L"agent-token", alias, token);
+}
+
+bool CredentialManager::DeleteAgentToken(const wchar_t* alias)
+{
+    return DeleteGenericAliasSecret(L"agent-token", alias);
+}

@@ -61,7 +61,8 @@ try {
     foreach ($entry in @(
         @{ Solution = 'viewer\TachyonViewer.sln'; Log = 'viewer-release-x64.log' },
         @{ Solution = 'server\TachyonServer.sln'; Log = 'server-release-x64.log' },
-        @{ Solution = 'repeater\TachyonRepeater.sln'; Log = 'repeater-release-x64.log' }
+        @{ Solution = 'repeater\TachyonRepeater.sln'; Log = 'repeater-release-x64.log' },
+        @{ Solution = 'agent\TachyonAgent.sln'; Log = 'agent-release-x64.log' }
     )) {
         Write-Host "Building $($entry.Solution)..."
         & $msbuild (Join-Path $PSScriptRoot $entry.Solution) $buildTarget /m:4 /nologo /v:minimal `

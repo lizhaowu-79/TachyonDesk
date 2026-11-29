@@ -73,6 +73,10 @@ public:
 	void setTLSPort(LONG v)            { m_pref_TLSPort = v; };
 	const char* getTLSCertThumbprint() { return m_pref_TLSCertThumbprint; };
 	void setTLSCertThumbprint(const char* v) { strncpy_s(m_pref_TLSCertThumbprint, v, 40); m_pref_TLSCertThumbprint[40] = 0; };
+	BOOL getEnableRfbTLS() const       { return m_pref_EnableRfbTLS; };
+	void setEnableRfbTLS(BOOL v)       { m_pref_EnableRfbTLS = v; };
+	BOOL getRequireRfbTLS() const      { return m_pref_RequireRfbTLS; };
+	void setRequireRfbTLS(BOOL v)      { m_pref_RequireRfbTLS = v; };
 	BOOL getEnableRemoteInputs() { return m_pref_EnableRemoteInputs; };
 	BOOL getDisableLocalInputs() { return m_pref_DisableLocalInputs; };
 	BOOL getEnableJapInput() { return m_pref_EnableJapInput; };
@@ -296,12 +300,53 @@ public:
  int getAutoReverseRepeaterPort() const { return m_autoReverseRepeaterPort; }
  const char* getAutoReverseId() const { return m_autoReverseId; }
  int getAutoReverseReconnectInterval() const { return m_autoReverseReconnectInterval; }
+
+ // [agent] AI Agent remote control settings (docs/agent-design.md section 6.1).
+ bool getAgentEnabled() const { return m_agentEnabled; }
+ bool getAgentAllowShell() const { return m_agentAllowShell; }
+ bool getAgentAllowUnicodeInput() const { return m_agentAllowUnicodeInput; }
+ bool getAgentAllowWindowAction() const { return m_agentAllowWindowAction; }
+ bool getAgentAllowClipboard() const { return m_agentAllowClipboard; }
+ bool getAgentAllowUiTree() const { return m_agentAllowUiTree; }
+ bool getAgentRequireEncryption() const { return m_agentRequireEncryption; }
+ const char* getAgentToken() const { return m_agentToken; }
+ int getAgentMaxConcurrentShells() const { return m_agentMaxConcurrentShells; }
+ uint32_t getAgentMaxShellOutputBytes() const { return m_agentMaxShellOutputBytes; }
+ bool getAgentKillShellsOnDisconnect() const { return m_agentKillShellsOnDisconnect; }
+ bool getAgentAuditLog() const { return m_agentAuditLog; }
+
+ void setAgentEnabled(bool v) { m_agentEnabled = v; }
+ void setAgentAllowShell(bool v) { m_agentAllowShell = v; }
+ void setAgentAllowUnicodeInput(bool v) { m_agentAllowUnicodeInput = v; }
+ void setAgentAllowWindowAction(bool v) { m_agentAllowWindowAction = v; }
+ void setAgentAllowClipboard(bool v) { m_agentAllowClipboard = v; }
+ void setAgentAllowUiTree(bool v) { m_agentAllowUiTree = v; }
+ void setAgentRequireEncryption(bool v) { m_agentRequireEncryption = v; }
+ void setAgentToken(const char* v) { strncpy_s(m_agentToken, v ? v : "", _TRUNCATE); }
+ void setAgentMaxConcurrentShells(int v) { m_agentMaxConcurrentShells = (v < 1 ? 1 : (v > 32 ? 32 : v)); }
+ void setAgentKillShellsOnDisconnect(bool v) { m_agentKillShellsOnDisconnect = v; }
+ void setAgentAuditLog(bool v) { m_agentAuditLog = v; }
 private:
  bool m_autoReverseEnabled = false;
  char m_autoReverseRepeaterHost[MAX_HOST_NAME_LEN] = {};
  int m_autoReverseRepeaterPort = 5500;
  char m_autoReverseId[64] = {};
  int m_autoReverseReconnectInterval = 5;
+
+ bool m_agentEnabled = false;
+ bool m_agentAllowShell = false;
+ bool m_agentAllowUnicodeInput = true;
+ bool m_agentAllowWindowAction = true;
+ bool m_agentAllowClipboard = true;
+ bool m_agentAllowUiTree = true;
+ bool m_agentRequireEncryption = true;
+ char m_agentToken[256] = {};
+ int m_agentMaxConcurrentShells = 4;
+ uint32_t m_agentMaxShellOutputBytes = 4 * 1024 * 1024;
+ bool m_agentKillShellsOnDisconnect = true;
+ bool m_agentAuditLog = true;
+ BOOL m_pref_EnableRfbTLS = FALSE;
+ BOOL m_pref_RequireRfbTLS = FALSE;
 
 	SettingsManager();
 	static SettingsManager* s_instance;

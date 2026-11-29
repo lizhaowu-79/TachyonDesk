@@ -27,6 +27,7 @@
 
 #include "omnithread/omnithread.h"
 #include "VNCviewerApp32.h"
+#include "AgentHub.h"
 #include "shellscalingapi.h"
 #include "UltraVNCHelperFunctions.h"
 
@@ -808,7 +809,24 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR szCmdLin
 
 	// Start a new connection if specified on command line, 
 	// or if not in listening mode
-	MSG msg;
+	MSG msg{};
+	if (app.m_options.m_agentDaemon) {
+		AgentHub hub(&app);
+		std::string hubErr;
+		if (hub.Start(&hubErr)) {
+			while (GetMessage(&msg, NULL, 0, 0)) {
+				if (!TheAccelKeys.TranslateAccelKeys(&msg)) {
+					TranslateMessage(&msg);
+					DispatchMessage(&msg);
+				}
+			}
+			hub.Stop();
+		} else {
+			vnclog.Print(0, _T("AgentHub failed to start: %hs\n"), hubErr.c_str());
+		}
+		WSACleanup();
+		return static_cast<int>(msg.wParam);
+	}
 	while(g_passwordfailed==true)
 		{
 			g_passwordfailed=false;

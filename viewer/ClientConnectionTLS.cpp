@@ -623,14 +623,35 @@ struct ThumbHost
 
 	ThumbHost(TCHAR *k, TCHAR *f) : key(k), fname(f) { }
 
+	static void ToWide(const char* hex, wchar_t* out, size_t outCount)
+	{
+		if (!hex || !out || outCount == 0) return;
+		MultiByteToWideChar(CP_UTF8, 0, hex, -1, out, static_cast<int>(outCount));
+		out[outCount - 1] = L'\0';
+	}
+
+	bool HasThumbprint()
+	{
+		TCHAR buf[128] = { 0 };
+		GetPrivateProfileString(ThumbprintSection, key, _T(""), buf, _countof(buf), fname);
+		return buf[0] != 0;
+	}
+
 	bool CompareThumbprint(char *hex)
 	{ 
-		TCHAR buf[64] = { 0 };
+		TCHAR buf[128] = { 0 };
+		wchar_t whex[128] = { 0 };
+		ToWide(hex, whex, _countof(whex));
 		GetPrivateProfileString(ThumbprintSection, key, NULL, buf, _countof(buf), fname);
-		return _tcscmp((LPCTSTR)hex, buf) == 0;
+		return _tcscmp(whex, buf) == 0;
 	}
 	
-	void SaveThumbprint(char *hex) { WritePrivateProfileString(ThumbprintSection, key, (LPCTSTR)hex, fname); }
+	void SaveThumbprint(char *hex)
+	{
+		wchar_t whex[128] = { 0 };
+		ToWide(hex, whex, _countof(whex));
+		WritePrivateProfileString(ThumbprintSection, key, whex, fname);
+	}
 };
 
 static bool GetCertificateThumbprint(PCCERT_CONTEXT pCert, char *hex, int hexsize)
@@ -732,10 +753,22 @@ void ClientConnection::AuthVeNCrypt()
 			TCHAR key[MAX_HOST_NAME_LEN];
 			_stprintf_s(key, MAX_HOST_NAME_LEN, _T("%s:%d"), m_host, m_port);
 			ThumbHost host(key, m_opts->getDefaultOptionsFileName());
-			char hex[64];
+			char hex[128] = { 0 };
 			bool done = false;
-			if (GetCertificateThumbprint(session.pRemoteCert, hex, sizeof(hex)) && host.CompareThumbprint(hex))
-				done = true;
+			if (GetCertificateThumbprint(session.pRemoteCert, hex, sizeof(hex))) {
+				if (host.CompareThumbprint(hex)) {
+					done = true;
+				} else if (m_opts && m_opts->m_agentMode) {
+					// Headless AgentHub mode: Trust-On-First-Use (TOFU) for self-signed certs;
+					// if a different thumbprint was previously pinned, reject as potential MITM.
+					if (!host.HasThumbprint()) {
+						host.SaveThumbprint(hex);
+						done = true;
+					} else {
+						return SetLastError("Server TLS certificate thumbprint changed (possible MITM)");
+					}
+				}
+			}
 			while (!done)
 			{
 				int nButtonPressed = 0;

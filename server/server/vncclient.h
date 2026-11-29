@@ -25,6 +25,7 @@
 class DesktopUsersToken;
 class vncClient;
 class vncServerExtChannel;
+class SchannelTLS;
 typedef SHORT vncClientId;
 
 #if (!defined(_WINVNC_VNCCLIENT))
@@ -653,6 +654,8 @@ protected:
 	bool		m_outgoing;
 
 	std::unique_ptr<vncServerExtChannel> m_extChannel;
+	std::unique_ptr<SchannelTLS> m_rfbTls;
+	VSocket::TLSCallbacks m_rfbTlsCallbacks;
 };
 
 
@@ -684,6 +687,7 @@ public:
 	BOOL AuthMsLogonIII(std::string& auth_message);  // X25519 + AES-256-GCM
 	BOOL AuthMsLogonReject(std::string& auth_message);  // Reject old viewers with upgrade message
 	BOOL AuthVnc(std::string& auth_message);
+	BOOL AuthVeNCrypt(std::string& auth_message);
 	BOOL AuthSCPrompt(std::string& auth_message); // adzm 2010-10
 	BOOL AuthSessionSelect(std::string& auth_message); // adzm 2010-10
 

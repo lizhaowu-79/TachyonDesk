@@ -336,13 +336,13 @@ bool SchannelTLS::ServerHandshake(VSocket* sock)
     if (!HandshakeLoop(sock, true, &extraData))
         return false;
 
-    // If server sent extra data after handshake, buffer it
+    // If client sent extra data after handshake, buffer it
     if (extraData.cbBuffer > 0 && extraData.pvBuffer)
     {
         m_rawBuf.insert(m_rawBuf.end(),
             (BYTE*)extraData.pvBuffer,
             (BYTE*)extraData.pvBuffer + extraData.cbBuffer);
-        FreeContextBuffer(extraData.pvBuffer);
+        LocalFree(extraData.pvBuffer);
     }
 
     // Get stream sizes for encrypt/decrypt
@@ -496,6 +496,7 @@ bool SchannelTLS::HandshakeLoop(VSocket* sock, bool firstCall, SecBuffer* pExtra
 
 bool SchannelTLS::Send(VSocket* sock, const char* buf, int len)
 {
+    std::lock_guard<std::mutex> lk(m_sendMutex);
     if (!m_ready) return false;
 
     int offset = 0;
@@ -604,23 +605,31 @@ bool SchannelTLS::Recv(VSocket* sock, char* buf, int len, int* received)
                     }
                 }
 
-                // Remaining undecrypted bytes
-                if (extraLen > 0 && extra)
-                    m_rawBuf.assign(extra, extra + extraLen);
-                else
-                    m_rawBuf.clear();
-
-                // Return plaintext to caller
+                // Copy decrypted plaintext BEFORE mutating m_rawBuf, since both
+                // `plain` and `extra` point directly into m_rawBuf.data().
+                int take = 0;
                 if (plain && plainLen > 0)
                 {
-                    int take = min(len, (int)plainLen);
+                    take = min(len, (int)plainLen);
                     memcpy(buf, plain, take);
                     *received = take;
-                    // Buffer the rest
                     if ((DWORD)take < plainLen)
                         m_plainBuf.insert(m_plainBuf.end(), plain + take, plain + plainLen);
-                    return true;
                 }
+
+                // Preserve remaining undecrypted bytes without self-assign UB.
+                if (extraLen > 0 && extra)
+                {
+                    memmove(m_rawBuf.data(), extra, extraLen);
+                    m_rawBuf.resize(extraLen);
+                }
+                else
+                {
+                    m_rawBuf.clear();
+                }
+
+                if (take > 0)
+                    return true;
                 // else: decrypted to nothing (heartbeat etc.) — loop
                 continue;
             }
@@ -703,7 +712,7 @@ bool SchannelTLS::RawSend(VSocket* sock, const BYTE* data, DWORD len)
     DWORD sent = 0;
     while (sent < len)
     {
-        int n = sock->Send((const char*)data + sent, (VCard)(len - sent));
+        int n = sock->SendRaw((const char*)data + sent, (VCard)(len - sent));
         if (n <= 0)
             return false;
         sent += (DWORD)n;
@@ -714,7 +723,7 @@ bool SchannelTLS::RawSend(VSocket* sock, const BYTE* data, DWORD len)
 bool SchannelTLS::RawRecv(VSocket* sock, BYTE* data, DWORD len, DWORD* received)
 {
     // We need at least 1 byte; use non-exact read to avoid blocking on full len
-    int n = sock->Read((char*)data, (int)len);
+    int n = sock->ReadRaw((char*)data, (int)len);
     if (n <= 0)
     {
         *received = 0;

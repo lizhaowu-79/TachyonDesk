@@ -14,6 +14,11 @@
 #include "Exception.h"
 #include "common/FileClipboard.h"
 #include "common/FileManClient.h"
+#include "common/AgentClient.h"
+#ifndef SODIUM_STATIC
+#define SODIUM_STATIC
+#endif
+#include <sodium.h>
 
 using namespace extmsg;
 
@@ -53,6 +58,26 @@ ViewerExtChannel::ViewerExtChannel(ClientConnection* cc)
 	SetHandler(kChFiles, [this](uint8_t subtype, std::vector<uint8_t>& payload) {
 		m_files->OnMessage(subtype, payload);
 	});
+
+	// AI Agent channel: always offered; server decides via [agent] AgentEnabled.
+	agentclient::Callbacks ac;
+	ac.send = [this](ExtPriority prio, uint8_t subtype, const std::vector<uint8_t>& payload) {
+		return Send(prio, kChAgent, subtype, payload);
+	};
+	ac.log = [this](int level, const std::string& msg) { Log(level, msg); };
+	ac.computeHmac = [](const std::string& token, const std::array<uint8_t, agentproto::kNonceBytes>& nonce) {
+		(void)sodium_init();
+		std::array<uint8_t, agentproto::kHmacBytes> out{};
+		crypto_auth_hmacsha256_state st;
+		crypto_auth_hmacsha256_init(&st, reinterpret_cast<const unsigned char*>(token.data()), token.size());
+		crypto_auth_hmacsha256_update(&st, nonce.data(), nonce.size());
+		crypto_auth_hmacsha256_final(&st, out.data());
+		return out;
+	};
+	m_agent.reset(new agentclient::AgentClient(std::move(ac)));
+	SetHandler(kChAgent, [this](uint8_t subtype, std::vector<uint8_t>& payload) {
+		m_agent->OnMessage(subtype, payload);
+	});
 }
 
 ViewerExtChannel::~ViewerExtChannel()
@@ -64,7 +89,8 @@ void ViewerExtChannel::ResetConnection(bool allowFileClipboard)
 {
 	Disconnect();
 
-	uint32_t mask = ChannelBit(kChVideo) | ChannelBit(kChWindow) | ChannelBit(kChAudio) | ChannelBit(kChFiles);
+	uint32_t mask = ChannelBit(kChVideo) | ChannelBit(kChWindow) | ChannelBit(kChAudio) |
+		ChannelBit(kChFiles) | ChannelBit(kChAgent);
 	if (allowFileClipboard) {
 		if (!m_fileClip) {
 			fileclip::Callbacks cb;
@@ -93,6 +119,8 @@ void ViewerExtChannel::Disconnect()
 		m_fileClip->OnDisconnected();
 	const bool hadFiles = m_files->Connected();
 	m_files->OnDisconnected();
+	if (m_agent)
+		m_agent->OnDisconnected();
 	Reset();
 	if (hadFiles)
 		m_cc->OnFileChannel(false);
@@ -101,6 +129,8 @@ void ViewerExtChannel::Disconnect()
 void ViewerExtChannel::Shutdown()
 {
 	// The engines send through this channel; stop them first.
+	if (m_agent)
+		m_agent->OnDisconnected();
 	m_files->OnDisconnected();
 	if (m_fileClip) {
 		m_fileClip->OnDisconnected();
@@ -169,6 +199,8 @@ void ViewerExtChannel::OnNegotiated(uint32_t mask)
 		m_fileClip->OnConnected();
 	if (mask & ChannelBit(kChFiles))
 		m_files->OnConnected();
+	if (m_agent && (mask & ChannelBit(kChAgent)))
+		m_agent->OnConnected();
 	m_cc->OnFileChannel((mask & ChannelBit(kChFiles)) != 0);
 	m_cc->OnExtReady();
 }
