@@ -1,0 +1,60 @@
+name: Build & Test (Linux)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'server-unix/**'
+      - 'common/**'
+      - 'tests/**'
+      - '.github/workflows/linux.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'server-unix/**'
+      - 'common/**'
+      - 'tests/**'
+      - '.github/workflows/linux.yml'
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake ninja-build pkg-config \
+            libvncserver-dev libsodium-dev \
+            libx11-dev libxtst-dev libxext-dev xvfb
+
+      - name: Configure and build tachyon-server-unix
+        run: |
+          cmake -S server-unix -B build-unix -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-unix
+
+      - name: Run server-unix core tests
+        run: ctest --test-dir build-unix --output-on-failure
+
+      - name: Run platform-independent protocol unit tests
+        run: |
+          bash tests/ext_channel/run.sh
+          bash tests/agent_proto/run.sh
+          bash tests/fileman_proto/run.sh
+          bash tests/mini_json/run.sh
+
+      - name: Smoke test tachyon-server-unix under Xvfb
+        run: |
+          xvfb-run -a bash -c '
+            ./build-unix/tachyon-server-unix --port 15900 --enable-shell &
+            PID=$!
+            sleep 1
+            kill -0 $PID
+            kill -TERM $PID
+            wait $PID || true
+          '

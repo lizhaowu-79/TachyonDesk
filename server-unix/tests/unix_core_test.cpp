@@ -1,0 +1,281 @@
+// This file is part of TachyonDesk
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+
+#include <atomic>
+#include <cassert>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+#include "HeadlessBackend.h"
+#include "PosixAgentServer.h"
+#include "PosixFileMan.h"
+#include "PosixShell.h"
+
+using namespace tachyon;
+
+static void TestPosixShell()
+{
+	std::mutex m;
+	std::condition_variable cv;
+	bool done = false;
+	agentproto::ShellExit exitMsg;
+	std::string stdoutData;
+	std::string stderrData;
+	uint32_t stdoutChunks = 0;
+	uint32_t stderrChunks = 0;
+
+	PosixShellManager::Callbacks cb;
+	cb.onOutput = [&](const agentproto::ShellOutput& out) {
+		std::lock_guard<std::mutex> lk(m);
+		if (out.stream == agentproto::kStreamStdout) {
+			stdoutData.append(reinterpret_cast<const char*>(out.data.data()), out.data.size());
+			stdoutChunks++;
+		} else {
+			stderrData.append(reinterpret_cast<const char*>(out.data.data()), out.data.size());
+			stderrChunks++;
+		}
+	};
+	cb.onExit = [&](const agentproto::ShellExit& ex) {
+		std::lock_guard<std::mutex> lk(m);
+		exitMsg = ex;
+		done = true;
+		cv.notify_all();
+	};
+
+	PosixShellManager mgr(std::move(cb));
+	agentproto::ShellStart req;
+	req.reqId = 1;
+	req.shellType = agentproto::kShellRaw;
+	req.command = "echo hello-out; echo hello-err >&2; exit 7";
+	auto started = mgr.Start(req);
+	assert(started.status == agentproto::kOk);
+	assert(started.jobId > 0);
+	assert(started.pid > 0);
+
+	{
+		std::unique_lock<std::mutex> lk(m);
+		cv.wait(lk, [&] { return done; });
+	}
+	assert(exitMsg.exitCode == 7);
+	assert(exitMsg.reason == agentproto::kExitNormal);
+	assert(stdoutData.find("hello-out") != std::string::npos);
+	assert(stderrData.find("hello-err") != std::string::npos);
+	assert(exitMsg.finalStdoutSeq == stdoutChunks);
+	assert(exitMsg.finalStderrSeq == stderrChunks);
+	std::printf("[PASS] TestPosixShell\n");
+}
+
+static void TestPosixFileMan()
+{
+	assert(!PosixFileManServer::IsAcceptablePosixPath("relative/path"));
+	assert(!PosixFileManServer::IsAcceptablePosixPath("/tmp/../etc/passwd"));
+	assert(PosixFileManServer::IsAcceptablePosixPath("/tmp/tachyon-test"));
+
+	std::mutex m;
+	std::condition_variable cv;
+	struct Msg {
+		uint8_t subtype;
+		std::vector<uint8_t> payload;
+	};
+	std::vector<Msg> msgs;
+
+	PosixFileManServer::Callbacks cb;
+	cb.send = [&](extmsg::ExtPriority, uint8_t subtype, const std::vector<uint8_t>& payload) {
+		std::lock_guard<std::mutex> lk(m);
+		msgs.push_back(Msg{subtype, payload});
+		cv.notify_all();
+		return true;
+	};
+
+	auto waitReply = [&](size_t prevCount) -> Msg {
+		std::unique_lock<std::mutex> lk(m);
+		cv.wait(lk, [&] { return msgs.size() > prevCount; });
+		return msgs[prevCount];
+	};
+
+	PosixFileManServer fm(std::move(cb));
+	fm.Start();
+
+	const std::string dir = "/tmp/tachyon_fm_test_" + std::to_string(::getpid());
+	const std::string file = dir + "/hello.txt";
+	const std::string renamed = dir + "/world.txt";
+
+	// MkDir
+	{
+		size_t c = msgs.size();
+		auto p = fileman::EncodePathRequest(1, dir);
+		fm.OnMessage(fileman::kMkDir, p);
+		Msg r = waitReply(c);
+		fileman::ReplyHeader hdr;
+		size_t off = 0;
+		assert(fileman::DecodeReplyHeader(r.payload.data(), r.payload.size(), hdr, off));
+		assert(hdr.status == fileman::kOk);
+	}
+
+	// OpenWrite -> Write -> CloseWrite
+	uint32_t wh = 0;
+	{
+		size_t c = msgs.size();
+		fileman::OpenWriteRequest ow;
+		ow.reqId = 2;
+		ow.path = file;
+		ow.size = 5;
+		ow.flags = fileman::kWriteOverwrite;
+		auto p = fileman::EncodeOpenWrite(ow);
+		fm.OnMessage(fileman::kOpenWrite, p);
+		Msg r = waitReply(c);
+		fileman::ReplyHeader hdr;
+		size_t off = 0;
+		assert(fileman::DecodeReplyHeader(r.payload.data(), r.payload.size(), hdr, off));
+		assert(hdr.status == fileman::kOk);
+		fileman::OpenWriteReply owr;
+		assert(fileman::DecodeOpenWriteReply(r.payload.data() + off, r.payload.size() - off, owr));
+		wh = owr.handle;
+	}
+	{
+		size_t c = msgs.size();
+		const char* text = "hello";
+		auto p = fileman::EncodeWrite({wh, 0}, reinterpret_cast<const uint8_t*>(text), 5);
+		fm.OnMessage(fileman::kWrite, p);
+		Msg r = waitReply(c);
+		assert(r.subtype == fileman::kWriteAck);
+		fileman::WriteAck ack;
+		assert(fileman::DecodeWriteAck(r.payload.data(), r.payload.size(), ack));
+		assert(ack.status == fileman::kOk && ack.written == 5);
+	}
+	{
+		size_t c = msgs.size();
+		auto p = fileman::EncodeCloseWrite({3, wh, 0, true});
+		fm.OnMessage(fileman::kCloseWrite, p);
+		Msg r = waitReply(c);
+		fileman::ReplyHeader hdr;
+		size_t off = 0;
+		assert(fileman::DecodeReplyHeader(r.payload.data(), r.payload.size(), hdr, off));
+		assert(hdr.status == fileman::kOk);
+	}
+
+	// Rename
+	{
+		size_t c = msgs.size();
+		auto p = fileman::EncodeRename({4, file, renamed});
+		fm.OnMessage(fileman::kRename, p);
+		Msg r = waitReply(c);
+		fileman::ReplyHeader hdr;
+		size_t off = 0;
+		assert(fileman::DecodeReplyHeader(r.payload.data(), r.payload.size(), hdr, off));
+		assert(hdr.status == fileman::kOk);
+	}
+
+	// Stat renamed
+	{
+		size_t c = msgs.size();
+		auto p = fileman::EncodePathRequest(5, renamed);
+		fm.OnMessage(fileman::kStat, p);
+		Msg r = waitReply(c);
+		fileman::ReplyHeader hdr;
+		size_t off = 0;
+		assert(fileman::DecodeReplyHeader(r.payload.data(), r.payload.size(), hdr, off));
+		assert(hdr.status == fileman::kOk);
+		fileman::Entry e;
+		assert(fileman::DecodeStat(r.payload.data() + off, r.payload.size() - off, e));
+		assert(e.size == 5);
+	}
+
+	// Delete dir recursively
+	{
+		size_t c = msgs.size();
+		auto p = fileman::EncodePathRequest(6, dir);
+		fm.OnMessage(fileman::kDelete, p);
+		Msg r = waitReply(c);
+		fileman::ReplyHeader hdr;
+		size_t off = 0;
+		assert(fileman::DecodeReplyHeader(r.payload.data(), r.payload.size(), hdr, off));
+		assert(hdr.status == fileman::kOk);
+	}
+
+	fm.Stop();
+	std::printf("[PASS] TestPosixFileMan\n");
+}
+
+static void TestPosixAgentAuthAndClipboard()
+{
+	std::vector<std::pair<uint8_t, std::vector<uint8_t>>> sent;
+	HeadlessInput input;
+	HeadlessClipboard clip;
+	HeadlessUiTree ui;
+
+	PosixAgentServer::Config cfg;
+	cfg.allowShell = true;
+	cfg.allowClipboard = true;
+	cfg.agentToken = "secret-token";
+
+	PosixAgentServer::Callbacks cb;
+	cb.send = [&](extmsg::ExtPriority, uint8_t subtype, const std::vector<uint8_t>& payload) {
+		sent.emplace_back(subtype, payload);
+		return true;
+	};
+
+	PosixAgentServer srv(cfg, cb, &input, &clip, &ui);
+	srv.OnConnected();
+	assert(sent.size() == 1 && sent[0].first == agentproto::kCaps);
+	agentproto::Caps caps;
+	assert(agentproto::DecodeCaps(sent[0].second.data(), sent[0].second.size(), caps));
+	assert(caps.authRequired);
+	assert((caps.capMask & agentproto::kCapShell) != 0);
+
+	// Bad HMAC rejected
+	{
+		agentproto::AuthReq bad;
+		bad.hmac.fill(0xAA);
+		auto p = agentproto::EncodeAuthReq(bad);
+		srv.OnMessage(agentproto::kAuthReq, p);
+		agentproto::AuthResp resp;
+		assert(agentproto::DecodeAuthResp(sent.back().second.data(), sent.back().second.size(), resp));
+		assert(resp.status == agentproto::kErrAuthFailed);
+	}
+
+	// Valid HMAC accepted
+	{
+		agentproto::AuthReq good;
+		good.hmac = PosixAgentServer::ComputeAuthHmac("secret-token", caps.nonce);
+		auto p = agentproto::EncodeAuthReq(good);
+		srv.OnMessage(agentproto::kAuthReq, p);
+		agentproto::AuthResp resp;
+		assert(agentproto::DecodeAuthResp(sent.back().second.data(), sent.back().second.size(), resp));
+		assert(resp.status == agentproto::kOk);
+	}
+
+	// Clipboard set + get
+	{
+		auto p = agentproto::EncodeClipboardSet({10, "tachyon-clip"});
+		srv.OnMessage(agentproto::kClipboardSet, p);
+		agentproto::ActionReply ar;
+		assert(agentproto::DecodeActionReply(sent.back().second.data(), sent.back().second.size(), ar));
+		assert(ar.status == agentproto::kOk);
+	}
+	{
+		auto p = agentproto::EncodeClipboardGet({11, 1024});
+		srv.OnMessage(agentproto::kClipboardGet, p);
+		agentproto::ClipboardData cd;
+		assert(agentproto::DecodeClipboardData(sent.back().second.data(), sent.back().second.size(), cd));
+		assert(cd.status == agentproto::kOk && cd.text == "tachyon-clip");
+	}
+
+	std::printf("[PASS] TestPosixAgentAuthAndClipboard\n");
+}
+
+int main()
+{
+	TestPosixShell();
+	TestPosixFileMan();
+	TestPosixAgentAuthAndClipboard();
+	std::printf("All unix core tests passed.\n");
+	return 0;
+}
