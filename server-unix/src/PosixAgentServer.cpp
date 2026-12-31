@@ -58,7 +58,8 @@ std::array<uint8_t, agentproto::kHmacBytes> PosixAgentServer::ComputeAuthHmac(
 	const std::string& token,
 	const std::array<uint8_t, agentproto::kNonceBytes>& nonce)
 {
-	(void)sodium_init();
+	if (sodium_init() < 0)
+		return {};
 	std::array<uint8_t, agentproto::kHmacBytes> out{};
 	crypto_auth_hmacsha256_state st;
 	crypto_auth_hmacsha256_init(
@@ -80,7 +81,8 @@ PosixAgentServer::PosixAgentServer(Config cfg, Callbacks cb,
 	, m_clipboard(clipboard)
 	, m_uiTree(uiTree)
 {
-	(void)sodium_init();
+	if (sodium_init() < 0 && m_cb.log)
+		m_cb.log(0, "agent: sodium_init failed");
 	randombytes_buf(m_nonce.data(), m_nonce.size());
 	if (m_cfg.agentToken.empty())
 		m_authenticated.store(true);

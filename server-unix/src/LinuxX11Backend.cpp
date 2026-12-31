@@ -6,13 +6,13 @@
 #ifdef TACHYON_HAS_X11
 
 #include "LinuxX11Backend.h"
+// Include AgentProto.h before X11/Xlib.h because Xlib defines "#define Status int".
+#include "AgentProto.h"
 
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
 #include <X11/extensions/XTest.h>
-
-#include "AgentProto.h"
 
 #include <cstdio>
 #include <cstring>

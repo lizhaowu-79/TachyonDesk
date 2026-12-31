@@ -215,7 +215,8 @@ agentproto::ShellStarted PosixShellManager::Start(const agentproto::ShellStart& 
 		if (!req.cwd.empty()) {
 			if (::chdir(req.cwd.c_str()) != 0) {
 				const char* msg = "chdir failed\n";
-				(void)::write(STDERR_FILENO, msg, std::strlen(msg));
+				ssize_t ignored = ::write(STDERR_FILENO, msg, std::strlen(msg));
+				(void)ignored;
 				::_exit(127);
 			}
 		}
