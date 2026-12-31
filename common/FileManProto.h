@@ -265,7 +265,11 @@ bool DecodeWriteAck(const uint8_t* p, size_t len, WriteAck& out);
 // reserved device names, no trailing dot or space in a component, no
 // "\\?\" or "\\.\" prefixes, valid UTF-8 and not too long.
 bool IsAcceptablePath(const std::string& utf8);
-// True for "X:\" and "\\server\share" (nothing above them).
+// An absolute POSIX path ("/" or "/dir/file", valid UTF-8, no "\0" or "..").
+bool IsAcceptablePosixPath(const std::string& utf8);
+// Accepts either a Windows path (IsAcceptablePath) or a POSIX path (IsAcceptablePosixPath).
+bool IsAcceptableRemotePath(const std::string& utf8);
+// True for "X:\", "\\server\share", or "/".
 bool IsRootPath(const std::string& utf8);
 // A single file name typed by the user (new folder, rename).
 bool IsValidName(const std::string& utf8);

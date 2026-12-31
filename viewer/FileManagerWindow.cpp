@@ -1271,7 +1271,7 @@ void FileManagerWindow::RequestRemote(Pane& p, const std::string& path, const st
 {
 	if (!m_connected)
 		return;
-	if (!IsAcceptablePath(path)) {
+	if (!IsAcceptableRemotePath(path)) {
 		MessageBoxW(m_hwnd, (L"\x201C" + W(path) + L"\x201D is not a folder path.").c_str(), Tr(L"TachyonDesk File Transfer"),
 			MB_OK | MB_ICONWARNING);
 		SetWindowTextW(p.address, W(p.path).c_str());

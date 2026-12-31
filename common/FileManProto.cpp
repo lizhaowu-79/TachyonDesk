@@ -595,8 +595,30 @@ bool IsAcceptablePath(const std::string& s)
 	return true;
 }
 
+bool IsAcceptablePosixPath(const std::string& s)
+{
+	if (s.empty() || s.size() > kMaxPathBytes || s[0] != '/' || !ValidUtf8(s))
+		return false;
+	if (s.find('\0') != std::string::npos)
+		return false;
+	if (s.size() == 1)
+		return true; // "/"
+	for (const std::string& c : Split(s.substr(1), '/')) {
+		if (c == "." || c == "..")
+			return false;
+	}
+	return true;
+}
+
+bool IsAcceptableRemotePath(const std::string& s)
+{
+	return IsAcceptablePath(s) || IsAcceptablePosixPath(s);
+}
+
 bool IsRootPath(const std::string& s)
 {
+	if (s == "/")
+		return true;
 	if (s.size() == 3 && IsDriveLetter(s[0]) && s[1] == ':' && s[2] == '\\')
 		return true;
 	if (s.size() > 2 && s[0] == '\\' && s[1] == '\\') {
@@ -615,6 +637,11 @@ std::string JoinPath(const std::string& dir, const std::string& name)
 {
 	if (dir.empty())
 		return name;
+	if (dir[0] == '/') {
+		if (dir.back() == '/')
+			return dir + name;
+		return dir + "/" + name;
+	}
 	if (dir.back() == '\\')
 		return dir + name;
 	return dir + "\\" + name;
@@ -624,6 +651,15 @@ std::string ParentPath(const std::string& path)
 {
 	if (IsRootPath(path))
 		return std::string();
+	if (!path.empty() && path[0] == '/') {
+		std::string p = path;
+		if (p.size() > 1 && p.back() == '/')
+			p.pop_back();
+		const size_t i = p.rfind('/');
+		if (i == std::string::npos)
+			return std::string();
+		return i == 0 ? std::string("/") : p.substr(0, i);
+	}
 	std::string p = path;
 	if (p.size() > 1 && p.back() == '\\')
 		p.pop_back();
@@ -642,6 +678,13 @@ std::string FileNamePart(const std::string& path)
 {
 	if (IsRootPath(path))
 		return path;
+	if (!path.empty() && path[0] == '/') {
+		std::string p = path;
+		if (p.size() > 1 && p.back() == '/')
+			p.pop_back();
+		const size_t i = p.rfind('/');
+		return i == std::string::npos ? p : p.substr(i + 1);
+	}
 	std::string p = path;
 	if (p.size() > 1 && p.back() == '\\')
 		p.pop_back();
