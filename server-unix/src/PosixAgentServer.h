@@ -19,8 +19,8 @@
 
 #include "Platform.h"
 #include "PosixShell.h"
-#include "common/AgentProto.h"
-#include "common/ExtChannel.h"
+#include "AgentProto.h"
+#include "ExtChannel.h"
 
 namespace tachyon {
 

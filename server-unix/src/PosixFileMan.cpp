@@ -5,6 +5,7 @@
 
 #include "PosixFileMan.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>

@@ -18,7 +18,7 @@
 #include <thread>
 #include <vector>
 
-#include "common/AgentProto.h"
+#include "AgentProto.h"
 
 namespace tachyon {
 

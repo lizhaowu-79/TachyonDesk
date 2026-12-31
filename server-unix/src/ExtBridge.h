@@ -18,7 +18,7 @@
 #include "Platform.h"
 #include "PosixAgentServer.h"
 #include "PosixFileMan.h"
-#include "common/ExtChannel.h"
+#include "ExtChannel.h"
 
 namespace tachyon {
 

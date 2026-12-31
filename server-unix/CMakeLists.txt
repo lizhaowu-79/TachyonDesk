@@ -20,7 +20,7 @@ add_library(tachyon_proto STATIC
     "${TACHYON_COMMON_DIR}/FileManProto.cpp"
     "${TACHYON_COMMON_DIR}/MiniJson.cpp"
 )
-target_include_directories(tachyon_proto PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_include_directories(tachyon_proto PUBLIC "${TACHYON_COMMON_DIR}")
 target_compile_options(tachyon_proto PRIVATE -Wall -Wextra -Wpedantic)
 
 set(SERVER_SOURCES
@@ -40,10 +40,10 @@ set(SERVER_LIBS
 )
 
 set(SERVER_INCLUDES
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    "${CMAKE_CURRENT_SOURCE_DIR}/.."
     ${LIBVNCSERVER_INCLUDE_DIRS}
     ${SODIUM_INCLUDE_DIRS}
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${TACHYON_COMMON_DIR}"
 )
 
 set(SERVER_LINK_DIRS
@@ -91,7 +91,7 @@ add_executable(tachyon-unix-core-test
 )
 target_include_directories(tachyon-unix-core-test PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    "${CMAKE_CURRENT_SOURCE_DIR}/.."
+    "${TACHYON_COMMON_DIR}"
     ${SODIUM_INCLUDE_DIRS}
 )
 target_link_directories(tachyon-unix-core-test PRIVATE ${SODIUM_LIBRARY_DIRS})

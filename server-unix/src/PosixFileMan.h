@@ -17,8 +17,8 @@
 #include <thread>
 #include <vector>
 
-#include "common/ExtChannel.h"
-#include "common/FileManProto.h"
+#include "ExtChannel.h"
+#include "FileManProto.h"
 
 namespace tachyon {
 

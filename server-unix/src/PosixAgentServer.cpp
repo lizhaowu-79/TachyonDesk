@@ -7,6 +7,7 @@
 
 #include <sodium.h>
 
+#include <cstdlib>
 #include <pwd.h>
 #include <sys/utsname.h>
 #include <unistd.h>

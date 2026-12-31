@@ -12,7 +12,7 @@
 #include <X11/keysym.h>
 #include <X11/extensions/XTest.h>
 
-#include "common/AgentProto.h"
+#include "AgentProto.h"
 
 #include <cstdio>
 #include <cstring>
