@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
@@ -22,6 +23,7 @@ using namespace tachyon;
 
 static void TestPosixShell()
 {
+	std::printf("[START] TestPosixShell\n");
 	std::mutex m;
 	std::condition_variable cv;
 	bool done = false;
@@ -61,7 +63,12 @@ static void TestPosixShell()
 
 	{
 		std::unique_lock<std::mutex> lk(m);
-		cv.wait(lk, [&] { return done; });
+		bool ok = cv.wait_for(lk, std::chrono::seconds(10), [&] { return done; });
+		if (!ok) {
+			std::fprintf(stderr, "[TIMEOUT] TestPosixShell waiting for exit (stdout=%zu stderr=%zu)\n",
+			             stdoutData.size(), stderrData.size());
+			std::abort();
+		}
 	}
 	assert(exitMsg.exitCode == 7);
 	assert(exitMsg.reason == agentproto::kExitNormal);
@@ -74,6 +81,7 @@ static void TestPosixShell()
 
 static void TestPosixFileMan()
 {
+	std::printf("[START] TestPosixFileMan\n");
 	assert(!PosixFileManServer::IsAcceptablePosixPath("relative/path"));
 	assert(!PosixFileManServer::IsAcceptablePosixPath("/tmp/../etc/passwd"));
 	assert(PosixFileManServer::IsAcceptablePosixPath("/tmp/tachyon-test"));
@@ -94,9 +102,18 @@ static void TestPosixFileMan()
 		return true;
 	};
 
-	auto waitReply = [&](size_t prevCount) -> Msg {
+	auto msgCount = [&]() -> size_t {
+		std::lock_guard<std::mutex> lk(m);
+		return msgs.size();
+	};
+	auto waitReply = [&](size_t prevCount, const char* step) -> Msg {
 		std::unique_lock<std::mutex> lk(m);
-		cv.wait(lk, [&] { return msgs.size() > prevCount; });
+		bool ok = cv.wait_for(lk, std::chrono::seconds(5), [&] { return msgs.size() > prevCount; });
+		if (!ok) {
+			std::fprintf(stderr, "[TIMEOUT] TestPosixFileMan waiting for %s (msgs=%zu prev=%zu)\n",
+			             step, msgs.size(), prevCount);
+			std::abort();
+		}
 		return msgs[prevCount];
 	};
 
@@ -109,10 +126,10 @@ static void TestPosixFileMan()
 
 	// MkDir
 	{
-		size_t c = msgs.size();
+		size_t c = msgCount();
 		auto p = fileman::EncodePathRequest(1, dir);
 		fm.OnMessage(fileman::kMkDir, p);
-		Msg r = waitReply(c);
+		Msg r = waitReply(c, "kMkDir");
 		fileman::ReplyHeader hdr;
 		size_t off = 0;
 		assert(fileman::DecodeReplyHeader(r.payload.data(), r.payload.size(), hdr, off));
@@ -122,7 +139,7 @@ static void TestPosixFileMan()
 	// OpenWrite -> Write -> CloseWrite
 	uint32_t wh = 0;
 	{
-		size_t c = msgs.size();
+		size_t c = msgCount();
 		fileman::OpenWriteRequest ow;
 		ow.reqId = 2;
 		ow.path = file;
@@ -130,7 +147,7 @@ static void TestPosixFileMan()
 		ow.flags = fileman::kWriteOverwrite;
 		auto p = fileman::EncodeOpenWrite(ow);
 		fm.OnMessage(fileman::kOpenWrite, p);
-		Msg r = waitReply(c);
+		Msg r = waitReply(c, "kOpenWrite");
 		fileman::ReplyHeader hdr;
 		size_t off = 0;
 		assert(fileman::DecodeReplyHeader(r.payload.data(), r.payload.size(), hdr, off));
@@ -140,21 +157,21 @@ static void TestPosixFileMan()
 		wh = owr.handle;
 	}
 	{
-		size_t c = msgs.size();
+		size_t c = msgCount();
 		const char* text = "hello";
 		auto p = fileman::EncodeWrite({wh, 0}, reinterpret_cast<const uint8_t*>(text), 5);
 		fm.OnMessage(fileman::kWrite, p);
-		Msg r = waitReply(c);
+		Msg r = waitReply(c, "kWrite");
 		assert(r.subtype == fileman::kWriteAck);
 		fileman::WriteAck ack;
 		assert(fileman::DecodeWriteAck(r.payload.data(), r.payload.size(), ack));
 		assert(ack.status == fileman::kOk && ack.written == 5);
 	}
 	{
-		size_t c = msgs.size();
+		size_t c = msgCount();
 		auto p = fileman::EncodeCloseWrite({3, wh, 0, true});
 		fm.OnMessage(fileman::kCloseWrite, p);
-		Msg r = waitReply(c);
+		Msg r = waitReply(c, "kCloseWrite");
 		fileman::ReplyHeader hdr;
 		size_t off = 0;
 		assert(fileman::DecodeReplyHeader(r.payload.data(), r.payload.size(), hdr, off));
@@ -163,10 +180,10 @@ static void TestPosixFileMan()
 
 	// Rename
 	{
-		size_t c = msgs.size();
+		size_t c = msgCount();
 		auto p = fileman::EncodeRename({4, file, renamed});
 		fm.OnMessage(fileman::kRename, p);
-		Msg r = waitReply(c);
+		Msg r = waitReply(c, "kRename");
 		fileman::ReplyHeader hdr;
 		size_t off = 0;
 		assert(fileman::DecodeReplyHeader(r.payload.data(), r.payload.size(), hdr, off));
@@ -175,10 +192,10 @@ static void TestPosixFileMan()
 
 	// Stat renamed
 	{
-		size_t c = msgs.size();
+		size_t c = msgCount();
 		auto p = fileman::EncodePathRequest(5, renamed);
 		fm.OnMessage(fileman::kStat, p);
-		Msg r = waitReply(c);
+		Msg r = waitReply(c, "kStat");
 		fileman::ReplyHeader hdr;
 		size_t off = 0;
 		assert(fileman::DecodeReplyHeader(r.payload.data(), r.payload.size(), hdr, off));
@@ -190,10 +207,10 @@ static void TestPosixFileMan()
 
 	// Delete dir recursively
 	{
-		size_t c = msgs.size();
+		size_t c = msgCount();
 		auto p = fileman::EncodePathRequest(6, dir);
 		fm.OnMessage(fileman::kDelete, p);
-		Msg r = waitReply(c);
+		Msg r = waitReply(c, "kDelete");
 		fileman::ReplyHeader hdr;
 		size_t off = 0;
 		assert(fileman::DecodeReplyHeader(r.payload.data(), r.payload.size(), hdr, off));
@@ -206,6 +223,7 @@ static void TestPosixFileMan()
 
 static void TestPosixAgentAuthAndClipboard()
 {
+	std::printf("[START] TestPosixAgentAuthAndClipboard\n");
 	std::vector<std::pair<uint8_t, std::vector<uint8_t>>> sent;
 	HeadlessInput input;
 	HeadlessClipboard clip;
@@ -273,6 +291,8 @@ static void TestPosixAgentAuthAndClipboard()
 
 int main()
 {
+	std::setvbuf(stdout, nullptr, _IONBF, 0);
+	std::setvbuf(stderr, nullptr, _IONBF, 0);
 	TestPosixShell();
 	TestPosixFileMan();
 	TestPosixAgentAuthAndClipboard();
