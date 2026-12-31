@@ -36,6 +36,9 @@
 #ifdef TACHYON_HAS_ATSPI
 #include "LinuxAtSpiUiTree.h"
 #endif
+#ifdef TACHYON_HAS_WAYLAND
+#include "WaylandPortalBackend.h"
+#endif
 
 using namespace tachyon;
 
@@ -94,6 +97,7 @@ void PrintUsage(const char* prog)
 		"Usage: %s [options]\n"
 		"  --port <n>            RFB TCP port (default: 5900)\n"
 		"  --display <name>      X11 display (e.g. :0, :99)\n"
+		"  --wayland             Prefer Wayland PipeWire/Portal backend\n"
 		"  --headless            Force headless dummy framebuffer\n"
 		"  --fps <n>             Target capture FPS (default: 20)\n"
 		"  --enable-shell        Allow AI Agent remote shell execution (kChAgent)\n"
@@ -116,6 +120,7 @@ int main(int argc, char** argv)
 	int port = 5900;
 	int fps = 20;
 	bool forceHeadless = false;
+	bool preferWayland = false;
 	bool enableTls = false;
 	std::string tlsCertPath;
 	std::string tlsKeyPath;
@@ -136,6 +141,8 @@ int main(int argc, char** argv)
 			port = std::atoi(argv[++i]);
 		} else if (arg == "--display" && i + 1 < argc) {
 			displayName = argv[++i];
+		} else if (arg == "--wayland") {
+			preferWayland = true;
 		} else if (arg == "--headless") {
 			forceHeadless = true;
 		} else if (arg == "--fps" && i + 1 < argc) {
@@ -194,8 +201,30 @@ int main(int argc, char** argv)
 	uiTree = std::make_unique<HeadlessUiTree>();
 #endif
 
+#ifdef TACHYON_HAS_WAYLAND
+	if (!forceHeadless && !capture) {
+		const char* wlDisp = std::getenv("WAYLAND_DISPLAY");
+		const char* xDisp = std::getenv("DISPLAY");
+		const bool autoWayland = (wlDisp && wlDisp[0] != '\0') &&
+		                         displayName.empty() && (!xDisp || xDisp[0] == '\0');
+		if (preferWayland || autoWayland) {
+			auto wlSession = std::make_shared<WaylandPortalSession>();
+			std::string werr;
+			if (wlSession->Open(werr)) {
+				capture = std::make_unique<WaylandPortalCapture>(wlSession);
+				input = std::make_unique<WaylandPortalInput>(wlSession);
+			} else {
+				std::fprintf(stderr, "[tachyon-unix] Wayland portal unavailable (%s); trying X11\n",
+				             werr.c_str());
+			}
+		}
+	}
+#else
+	(void)preferWayland;
+#endif
+
 #ifdef TACHYON_HAS_X11
-	if (!forceHeadless) {
+	if (!forceHeadless && !capture) {
 		auto xcap = std::make_unique<LinuxX11Capture>(displayName);
 		if (xcap->Open()) {
 			auto xin = std::make_unique<LinuxX11Input>(displayName);

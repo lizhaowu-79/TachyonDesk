@@ -33,7 +33,7 @@ jobs:
             build-essential cmake ninja-build pkg-config \
             libvncserver-dev libsodium-dev libssl-dev \
             libx11-dev libxtst-dev libxext-dev \
-            libatspi2.0-dev libglib2.0-dev xvfb
+            libatspi2.0-dev libglib2.0-dev libpipewire-0.3-dev xvfb
 
       - name: Configure and build tachyon-server-unix
         run: |
