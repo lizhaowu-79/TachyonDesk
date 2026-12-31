@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <csignal>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -319,12 +320,12 @@ static void TestOpenSslVeNCrypt()
 	int pumpPair[2];
 	TEST_CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, pumpPair) == 0);
 
-	std::atomic<bool> stopPump{false};
+	std::atomic<bool> pumpRunning{true};
 	std::thread serverThread([&]() {
 		std::string serr;
 		SSL* srvSsl = tls.AcceptVeNCrypt(sv[0], false /* X509None */, serr);
 		TEST_CHECK(srvSsl != nullptr);
-		OpenSslTlsContext::RunTlsPump(sv[0], pumpPair[1], srvSsl, &stopPump);
+		OpenSslTlsContext::RunTlsPump(sv[0], pumpPair[1], srvSsl, &pumpRunning);
 	});
 
 	// Client performs VeNCrypt 0.2 negotiation (matches viewer/ClientConnectionTLS.cpp)
@@ -367,7 +368,7 @@ static void TestOpenSslVeNCrypt()
 	TEST_CHECK(SSL_read(cliSsl, got2, 8) == 8);
 	TEST_CHECK(std::memcmp(got2, pong, 8) == 0);
 
-	stopPump.store(true);
+	pumpRunning.store(false);
 	SSL_shutdown(cliSsl);
 	SSL_free(cliSsl);
 	SSL_CTX_free(cliCtx);
@@ -381,6 +382,7 @@ static void TestOpenSslVeNCrypt()
 
 int main()
 {
+	std::signal(SIGPIPE, SIG_IGN);
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	std::setvbuf(stderr, nullptr, _IONBF, 0);
 	TestPosixShell();

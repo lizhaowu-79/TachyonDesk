@@ -166,6 +166,7 @@ int main(int argc, char** argv)
 
 	std::signal(SIGINT, HandleSignal);
 	std::signal(SIGTERM, HandleSignal);
+	std::signal(SIGPIPE, SIG_IGN);
 
 	std::unique_ptr<IScreenCapture> capture;
 	std::unique_ptr<IInputInjector> input;
@@ -241,6 +242,7 @@ int main(int argc, char** argv)
 #ifdef TACHYON_HAS_OPENSSL
 		ctx.extOpts.agentConfig.connectionEncrypted = true;
 		screen->port = 0;
+		screen->ipv6port = 0;
 		screen->autoPort = FALSE;
 		screen->listenInterface = htonl(INADDR_LOOPBACK);
 #else
@@ -329,10 +331,45 @@ int main(int argc, char** argv)
 						::close(cliFd);
 						return;
 					}
-					// Hand sv[0] to LibVNCServer; pump encrypted traffic on sv[1].
+					// Hand sv[0] to LibVNCServer; complete its inner RFB 3.8 greeting/security
+					// selection on sv[1] so the TLS client only sees SecurityResult (or
+					// VncAuth challenge/response) after the VeNCrypt 0.2 TLS handshake.
 					rfbClientPtr cl = rfbNewClient(screen, sv[0]);
 					if (!cl) {
 						::close(sv[0]);
+						::close(sv[1]);
+						SSL_shutdown(ssl);
+						SSL_free(ssl);
+						::close(cliFd);
+						return;
+					}
+					char innerVer[12];
+					if (::recv(sv[1], innerVer, 12, MSG_WAITALL) != 12 ||
+					    ::send(sv[1], ver, 12, MSG_NOSIGNAL) != 12) {
+						::close(sv[1]);
+						SSL_shutdown(ssl);
+						SSL_free(ssl);
+						::close(cliFd);
+						return;
+					}
+					uint8_t innerNsec = 0;
+					if (::recv(sv[1], &innerNsec, 1, MSG_WAITALL) != 1 || innerNsec == 0) {
+						::close(sv[1]);
+						SSL_shutdown(ssl);
+						SSL_free(ssl);
+						::close(cliFd);
+						return;
+					}
+					std::vector<uint8_t> innerSecs(innerNsec);
+					if (::recv(sv[1], innerSecs.data(), innerNsec, MSG_WAITALL) != innerNsec) {
+						::close(sv[1]);
+						SSL_shutdown(ssl);
+						SSL_free(ssl);
+						::close(cliFd);
+						return;
+					}
+					const uint8_t innerChoice = needVncAuth ? 2 : 1; // VncAuth or None
+					if (::send(sv[1], &innerChoice, 1, MSG_NOSIGNAL) != 1) {
 						::close(sv[1]);
 						SSL_shutdown(ssl);
 						SSL_free(ssl);

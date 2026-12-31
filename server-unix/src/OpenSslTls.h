@@ -42,8 +42,8 @@ public:
 	SSL* AcceptVeNCrypt(int rawFd, bool needVncAuth, std::string& errOut) const;
 
 	// Performs bidirectional encrypted <-> plaintext pumping between rawFd
-	// (TLS) and plainFd (LibVNCServer socketpair end) until EOF or stopFlag.
-	static void RunTlsPump(int rawFd, int plainFd, SSL* ssl, const std::atomic<bool>* stopFlag = nullptr);
+	// (TLS) and plainFd (LibVNCServer socketpair end) until EOF or runningFlag turns false.
+	static void RunTlsPump(int rawFd, int plainFd, SSL* ssl, const std::atomic<bool>* runningFlag = nullptr);
 
 private:
 	bool GenerateSelfSigned(const std::string& saveCertPath, const std::string& saveKeyPath,

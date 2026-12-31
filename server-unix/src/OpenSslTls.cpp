@@ -310,11 +310,11 @@ SSL* OpenSslTlsContext::AcceptVeNCrypt(int rawFd, bool needVncAuth, std::string&
 }
 
 void OpenSslTlsContext::RunTlsPump(int rawFd, int plainFd, SSL* ssl,
-                                   const std::atomic<bool>* stopFlag)
+                                   const std::atomic<bool>* runningFlag)
 {
 	std::vector<uint8_t> buf(32 * 1024);
 
-	while (!stopFlag || !stopFlag->load()) {
+	while (!runningFlag || runningFlag->load()) {
 		struct pollfd fds[2]{};
 		fds[0].fd = rawFd;
 		fds[0].events = POLLIN;
