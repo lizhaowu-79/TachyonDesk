@@ -13,6 +13,10 @@
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
 #include <X11/extensions/XTest.h>
+#include <X11/extensions/XShm.h>
+
+#include <sys/ipc.h>
+#include <sys/shm.h>
 
 #include <cstdio>
 #include <cstring>
@@ -94,12 +98,70 @@ bool LinuxX11Capture::Open()
 	m_root = RootWindow(m_dpy, m_screen);
 	m_width = DisplayWidth(m_dpy, m_screen);
 	m_height = DisplayHeight(m_dpy, m_screen);
-	return m_width > 0 && m_height > 0;
+	if (m_width <= 0 || m_height <= 0)
+		return false;
+
+	// Attempt MIT-SHM zero-copy capture; fall back silently to XGetImage if unavailable.
+	if (XShmQueryExtension(m_dpy)) {
+		auto* shminfo = new XShmSegmentInfo{};
+		XImage* shmimg = XShmCreateImage(
+			m_dpy, DefaultVisual(m_dpy, m_screen),
+			static_cast<unsigned int>(DefaultDepth(m_dpy, m_screen)),
+			ZPixmap, nullptr, shminfo,
+			static_cast<unsigned int>(m_width),
+			static_cast<unsigned int>(m_height));
+		if (shmimg) {
+			const size_t size = static_cast<size_t>(shmimg->bytes_per_line) *
+			                    static_cast<size_t>(shmimg->height);
+			shminfo->shmid = ::shmget(IPC_PRIVATE, size, IPC_CREAT | 0600);
+			if (shminfo->shmid >= 0) {
+				shminfo->shmaddr = shmimg->data =
+					static_cast<char*>(::shmat(shminfo->shmid, nullptr, 0));
+				if (shminfo->shmaddr != reinterpret_cast<char*>(-1)) {
+					shminfo->readOnly = False;
+					if (XShmAttach(m_dpy, shminfo)) {
+						XSync(m_dpy, False);
+						// Mark for auto-removal on process exit (even SIGKILL).
+						::shmctl(shminfo->shmid, IPC_RMID, nullptr);
+						m_shmInfo = shminfo;
+						m_shmImage = shmimg;
+						m_useShm = true;
+						std::fprintf(stderr, "[tachyon-unix] X11 MIT-SHM capture enabled\n");
+						return true;
+					}
+					::shmdt(shminfo->shmaddr);
+				}
+				::shmctl(shminfo->shmid, IPC_RMID, nullptr);
+			}
+			shmimg->data = nullptr;
+			XDestroyImage(shmimg);
+		}
+		delete shminfo;
+	}
+	return true;
 }
 
 void LinuxX11Capture::Close()
 {
 	std::lock_guard<std::mutex> lk(m_mutex);
+	if (m_dpy && m_useShm) {
+		auto* shminfo = static_cast<XShmSegmentInfo*>(m_shmInfo);
+		auto* shmimg = static_cast<XImage*>(m_shmImage);
+		if (shminfo) {
+			XShmDetach(m_dpy, shminfo);
+			XSync(m_dpy, False);
+			if (shminfo->shmaddr)
+				::shmdt(shminfo->shmaddr);
+			delete shminfo;
+		}
+		if (shmimg) {
+			shmimg->data = nullptr;
+			XDestroyImage(shmimg);
+		}
+		m_shmInfo = nullptr;
+		m_shmImage = nullptr;
+		m_useShm = false;
+	}
 	if (m_dpy) {
 		XCloseDisplay(m_dpy);
 		m_dpy = nullptr;
@@ -112,12 +174,21 @@ bool LinuxX11Capture::Capture(CaptureFrame& out)
 	if (!m_dpy)
 		return false;
 
-	XImage* img = XGetImage(m_dpy, m_root, 0, 0,
-	                        static_cast<unsigned int>(m_width),
-	                        static_cast<unsigned int>(m_height),
-	                        AllPlanes, ZPixmap);
-	if (!img)
-		return false;
+	XImage* img = nullptr;
+	bool ownImage = false;
+	if (m_useShm && m_shmImage && m_shmInfo) {
+		img = static_cast<XImage*>(m_shmImage);
+		if (!XShmGetImage(m_dpy, m_root, img, 0, 0, AllPlanes))
+			return false;
+	} else {
+		img = XGetImage(m_dpy, m_root, 0, 0,
+		                static_cast<unsigned int>(m_width),
+		                static_cast<unsigned int>(m_height),
+		                AllPlanes, ZPixmap);
+		if (!img)
+			return false;
+		ownImage = true;
+	}
 
 	out.width = m_width;
 	out.height = m_height;
@@ -140,7 +211,8 @@ bool LinuxX11Capture::Capture(CaptureFrame& out)
 		}
 	}
 
-	XDestroyImage(img);
+	if (ownImage)
+		XDestroyImage(img);
 	return true;
 }
 

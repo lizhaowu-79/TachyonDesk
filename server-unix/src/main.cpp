@@ -356,6 +356,8 @@ int main(int argc, char** argv)
 	const auto frameInterval = std::chrono::milliseconds(1000 / fps);
 	auto nextCapture = std::chrono::steady_clock::now();
 	CaptureFrame capFrame;
+	constexpr int kTile = 64;
+	const int stride = width * 4;
 
 	while (g_running.load() && rfbIsActive(screen)) {
 		const auto now = std::chrono::steady_clock::now();
@@ -363,10 +365,29 @@ int main(int argc, char** argv)
 			nextCapture = now + frameInterval;
 			if (screen->clientHead != nullptr && capture->Capture(capFrame)) {
 				const size_t bytes = frameBuffer.size();
-				if (capFrame.pixels.size() == bytes &&
-				    std::memcmp(frameBuffer.data(), capFrame.pixels.data(), bytes) != 0) {
-					std::memcpy(frameBuffer.data(), capFrame.pixels.data(), bytes);
-					rfbMarkRectAsModified(screen, 0, 0, width, height);
+				if (capFrame.pixels.size() == bytes) {
+					for (int ty = 0; ty < height; ty += kTile) {
+						const int th = (ty + kTile <= height) ? kTile : (height - ty);
+						for (int tx = 0; tx < width; tx += kTile) {
+							const int tw = (tx + kTile <= width) ? kTile : (width - tx);
+							const size_t rowBytes = static_cast<size_t>(tw) * 4;
+							bool dirty = false;
+							for (int y = ty; y < ty + th; ++y) {
+								const size_t off = static_cast<size_t>(y) * stride + static_cast<size_t>(tx) * 4;
+								if (std::memcmp(frameBuffer.data() + off, capFrame.pixels.data() + off, rowBytes) != 0) {
+									dirty = true;
+									break;
+								}
+							}
+							if (dirty) {
+								for (int y = ty; y < ty + th; ++y) {
+									const size_t off = static_cast<size_t>(y) * stride + static_cast<size_t>(tx) * 4;
+									std::memcpy(frameBuffer.data() + off, capFrame.pixels.data() + off, rowBytes);
+								}
+								rfbMarkRectAsModified(screen, tx, ty, tx + tw, ty + th);
+							}
+						}
+					}
 				}
 			}
 		}

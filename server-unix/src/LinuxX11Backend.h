@@ -40,6 +40,9 @@ private:
 	int m_screen = 0;
 	int m_width = 0;
 	int m_height = 0;
+	bool m_useShm = false;
+	void* m_shmInfo = nullptr;   // XShmSegmentInfo*
+	void* m_shmImage = nullptr;  // XImage*
 	std::mutex m_mutex;
 };
 
