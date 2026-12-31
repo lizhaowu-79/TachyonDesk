@@ -33,6 +33,9 @@
 #ifdef TACHYON_HAS_X11
 #include "LinuxX11Backend.h"
 #endif
+#ifdef TACHYON_HAS_ATSPI
+#include "LinuxAtSpiUiTree.h"
+#endif
 
 using namespace tachyon;
 
@@ -176,7 +179,20 @@ int main(int argc, char** argv)
 		clipboard = std::move(posixClip);
 	else
 		clipboard = std::make_unique<HeadlessClipboard>();
-	auto uiTree = std::make_unique<HeadlessUiTree>();
+	std::unique_ptr<IUiTreeProvider> uiTree;
+#ifdef TACHYON_HAS_ATSPI
+	auto atspi = std::make_unique<LinuxAtSpiUiTree>();
+	if (atspi->IsAvailable()) {
+		ctx.extOpts.agentConfig.allowUiTree = true;
+		std::fprintf(stderr, "[tachyon-unix] AT-SPI2 UI tree provider enabled\n");
+		uiTree = std::move(atspi);
+	} else {
+		std::fprintf(stderr, "[tachyon-unix] AT-SPI2 bus unavailable; UI tree disabled\n");
+		uiTree = std::make_unique<HeadlessUiTree>();
+	}
+#else
+	uiTree = std::make_unique<HeadlessUiTree>();
+#endif
 
 #ifdef TACHYON_HAS_X11
 	if (!forceHeadless) {
