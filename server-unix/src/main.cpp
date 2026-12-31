@@ -23,6 +23,13 @@
 #include "HeadlessBackend.h"
 #include "Platform.h"
 #include "PosixClipboard.h"
+#ifdef TACHYON_HAS_OPENSSL
+#include "OpenSslTls.h"
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 #ifdef TACHYON_HAS_X11
 #include "LinuxX11Backend.h"
 #endif
@@ -88,6 +95,10 @@ void PrintUsage(const char* prog)
 		"  --fps <n>             Target capture FPS (default: 20)\n"
 		"  --enable-shell        Allow AI Agent remote shell execution (kChAgent)\n"
 		"  --agent-token <tok>   Require AgentToken HMAC-SHA256 secondary auth\n"
+		"  --tls                 Enable VeNCrypt 0.2 TLS wrapper (OpenSSL)\n"
+		"  --tls-cert <path>     PEM certificate path (auto-generated if omitted)\n"
+		"  --tls-key <path>      PEM private key path (auto-generated if omitted)\n"
+		"  --require-tls         Require TLS for kChAgent shell execution\n"
 		"  --disable-files       Disable kChFiles file manager channel\n"
 		"  --disable-agent       Disable kChAgent channel\n"
 		"  --password <pw>       Set VNC password\n"
@@ -102,6 +113,9 @@ int main(int argc, char** argv)
 	int port = 5900;
 	int fps = 20;
 	bool forceHeadless = false;
+	bool enableTls = false;
+	std::string tlsCertPath;
+	std::string tlsKeyPath;
 	std::string displayName;
 	std::string vncPassword;
 
@@ -129,6 +143,14 @@ int main(int argc, char** argv)
 			ctx.extOpts.agentConfig.allowShell = true;
 		} else if (arg == "--agent-token" && i + 1 < argc) {
 			ctx.extOpts.agentConfig.agentToken = argv[++i];
+		} else if (arg == "--tls") {
+			enableTls = true;
+		} else if (arg == "--tls-cert" && i + 1 < argc) {
+			tlsCertPath = argv[++i];
+		} else if (arg == "--tls-key" && i + 1 < argc) {
+			tlsKeyPath = argv[++i];
+		} else if (arg == "--require-tls") {
+			ctx.extOpts.agentConfig.requireEncryption = true;
 		} else if (arg == "--disable-files") {
 			ctx.extOpts.enableFiles = false;
 		} else if (arg == "--disable-agent") {
@@ -215,9 +237,118 @@ int main(int argc, char** argv)
 		screen->passwordCheck = rfbCheckPasswordByList;
 	}
 
+	if (enableTls) {
+#ifdef TACHYON_HAS_OPENSSL
+		ctx.extOpts.agentConfig.connectionEncrypted = true;
+		screen->port = 0;
+		screen->autoPort = FALSE;
+		screen->listenInterface = htonl(INADDR_LOOPBACK);
+#else
+		std::fprintf(stderr, "[tachyon-unix ERR] --tls requested but built without OpenSSL\n");
+		rfbScreenCleanup(screen);
+		return 1;
+#endif
+	}
+
 	rfbInitServer(screen);
-	std::fprintf(stderr, "[tachyon-unix] Listening on port %d (files=%d agent=%d shell=%d)\n",
+
+#ifdef TACHYON_HAS_OPENSSL
+	std::unique_ptr<OpenSslTlsContext> tlsCtx;
+	std::thread tlsAcceptThread;
+	int tlsListenFd = -1;
+	if (enableTls) {
+		tlsCtx = std::make_unique<OpenSslTlsContext>();
+		std::string err;
+		if (!tlsCtx->Init(tlsCertPath, tlsKeyPath, err)) {
+			std::fprintf(stderr, "[tachyon-unix ERR] TLS init failed: %s\n", err.c_str());
+			rfbShutdownServer(screen, TRUE);
+			rfbScreenCleanup(screen);
+			return 1;
+		}
+		std::fprintf(stderr, "[tachyon-unix] VeNCrypt TLS enabled (SHA-256: %s)\n",
+		             tlsCtx->FingerprintSha256().c_str());
+
+		tlsListenFd = ::socket(AF_INET, SOCK_STREAM, 0);
+		int opt = 1;
+		::setsockopt(tlsListenFd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+		sockaddr_in addr{};
+		addr.sin_family = AF_INET;
+		addr.sin_addr.s_addr = INADDR_ANY;
+		addr.sin_port = htons(static_cast<uint16_t>(port));
+		if (tlsListenFd < 0 ||
+		    ::bind(tlsListenFd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
+		    ::listen(tlsListenFd, 16) != 0) {
+			std::fprintf(stderr, "[tachyon-unix ERR] TLS listen on port %d failed\n", port);
+			if (tlsListenFd >= 0) ::close(tlsListenFd);
+			rfbShutdownServer(screen, TRUE);
+			rfbScreenCleanup(screen);
+			return 1;
+		}
+
+		const bool needVncAuth = !vncPassword.empty();
+		tlsAcceptThread = std::thread([&, needVncAuth]() {
+			while (g_running.load()) {
+				int cliFd = ::accept(tlsListenFd, nullptr, nullptr);
+				if (cliFd < 0) {
+					if (!g_running.load()) break;
+					continue;
+				}
+				std::thread([&, cliFd, needVncAuth]() {
+					// RFB 003.008 greeting offering VeNCrypt (19) only.
+					const char ver[] = "RFB 003.008\n";
+					if (::send(cliFd, ver, 12, MSG_NOSIGNAL) != 12) {
+						::close(cliFd);
+						return;
+					}
+					char cliVer[12];
+					if (::recv(cliFd, cliVer, 12, MSG_WAITALL) != 12) {
+						::close(cliFd);
+						return;
+					}
+					const uint8_t secOffer[2] = {1, 19}; // 1 type: rfbSecTypeVeNCrypt (19)
+					if (::send(cliFd, secOffer, 2, MSG_NOSIGNAL) != 2) {
+						::close(cliFd);
+						return;
+					}
+					uint8_t chosenSec = 0;
+					if (::recv(cliFd, &chosenSec, 1, MSG_WAITALL) != 1 || chosenSec != 19) {
+						::close(cliFd);
+						return;
+					}
+					std::string terr;
+					SSL* ssl = tlsCtx->AcceptVeNCrypt(cliFd, needVncAuth, terr);
+					if (!ssl) {
+						std::fprintf(stderr, "[tachyon-unix ERR] VeNCrypt failed: %s\n", terr.c_str());
+						::close(cliFd);
+						return;
+					}
+					int sv[2];
+					if (::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
+						SSL_shutdown(ssl);
+						SSL_free(ssl);
+						::close(cliFd);
+						return;
+					}
+					// Hand sv[0] to LibVNCServer; pump encrypted traffic on sv[1].
+					rfbClientPtr cl = rfbNewClient(screen, sv[0]);
+					if (!cl) {
+						::close(sv[0]);
+						::close(sv[1]);
+						SSL_shutdown(ssl);
+						SSL_free(ssl);
+						::close(cliFd);
+						return;
+					}
+					OpenSslTlsContext::RunTlsPump(cliFd, sv[1], ssl, &g_running);
+				}).detach();
+			}
+		});
+	}
+#endif
+
+	std::fprintf(stderr, "[tachyon-unix] Listening on port %d (tls=%d files=%d agent=%d shell=%d)\n",
 	             port,
+	             enableTls ? 1 : 0,
 	             ctx.extOpts.enableFiles ? 1 : 0,
 	             ctx.extOpts.enableAgent ? 1 : 0,
 	             ctx.extOpts.agentConfig.allowShell ? 1 : 0);
@@ -241,6 +372,16 @@ int main(int argc, char** argv)
 		}
 		rfbProcessEvents(screen, 20000); // 20 ms
 	}
+
+#ifdef TACHYON_HAS_OPENSSL
+	if (tlsListenFd >= 0) {
+		::shutdown(tlsListenFd, SHUT_RDWR);
+		::close(tlsListenFd);
+		tlsListenFd = -1;
+	}
+	if (tlsAcceptThread.joinable())
+		tlsAcceptThread.join();
+#endif
 
 	rfbShutdownServer(screen, TRUE);
 	rfbScreenCleanup(screen);

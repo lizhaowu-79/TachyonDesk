@@ -31,7 +31,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             build-essential cmake ninja-build pkg-config \
-            libvncserver-dev libsodium-dev \
+            libvncserver-dev libsodium-dev libssl-dev \
             libx11-dev libxtst-dev libxext-dev xvfb
 
       - name: Configure and build tachyon-server-unix
@@ -53,6 +53,14 @@ jobs:
         run: |
           xvfb-run -a bash -c '
             ./build-unix/tachyon-server-unix --port 15900 --enable-shell &
+            PID=$!
+            sleep 1
+            kill -0 $PID
+            kill -TERM $PID
+            wait $PID || true
+          '
+          xvfb-run -a bash -c '
+            ./build-unix/tachyon-server-unix --port 15901 --tls --require-tls --enable-shell &
             PID=$!
             sleep 1
             kill -0 $PID

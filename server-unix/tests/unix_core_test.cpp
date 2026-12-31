@@ -18,6 +18,12 @@
 #include "PosixAgentServer.h"
 #include "PosixFileMan.h"
 #include "PosixShell.h"
+#ifdef TACHYON_HAS_OPENSSL
+#include "OpenSslTls.h"
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <thread>
+#endif
 
 using namespace tachyon;
 
@@ -299,6 +305,80 @@ static void TestPosixAgentAuthAndClipboard()
 	std::printf("[PASS] TestPosixAgentAuthAndClipboard\n");
 }
 
+#ifdef TACHYON_HAS_OPENSSL
+static void TestOpenSslVeNCrypt()
+{
+	std::printf("[START] TestOpenSslVeNCrypt\n");
+	OpenSslTlsContext tls;
+	std::string err;
+	TEST_CHECK(tls.Init("", "", err));
+	TEST_CHECK(!tls.FingerprintSha256().empty());
+
+	int sv[2];
+	TEST_CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+	int pumpPair[2];
+	TEST_CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, pumpPair) == 0);
+
+	std::atomic<bool> stopPump{false};
+	std::thread serverThread([&]() {
+		std::string serr;
+		SSL* srvSsl = tls.AcceptVeNCrypt(sv[0], false /* X509None */, serr);
+		TEST_CHECK(srvSsl != nullptr);
+		OpenSslTlsContext::RunTlsPump(sv[0], pumpPair[1], srvSsl, &stopPump);
+	});
+
+	// Client performs VeNCrypt 0.2 negotiation (matches viewer/ClientConnectionTLS.cpp)
+	uint16_t srvVerNet = 0;
+	TEST_CHECK(::recv(sv[1], &srvVerNet, 2, MSG_WAITALL) == 2);
+	TEST_CHECK(ntohs(srvVerNet) == 0x0002);
+	uint16_t cliVerNet = htons(0x0002);
+	TEST_CHECK(::send(sv[1], &cliVerNet, 2, 0) == 2);
+	uint8_t verStatus = 1;
+	TEST_CHECK(::recv(sv[1], &verStatus, 1, MSG_WAITALL) == 1 && verStatus == 0);
+
+	uint8_t count = 0;
+	TEST_CHECK(::recv(sv[1], &count, 1, MSG_WAITALL) == 1 && count == 1);
+	uint32_t subNet = 0;
+	TEST_CHECK(::recv(sv[1], &subNet, 4, MSG_WAITALL) == 4 && ntohl(subNet) == 260);
+	TEST_CHECK(::send(sv[1], &subNet, 4, 0) == 4);
+	uint8_t ack = 0;
+	TEST_CHECK(::recv(sv[1], &ack, 1, MSG_WAITALL) == 1 && ack == 1);
+
+	// Client OpenSSL handshake
+	SSL_CTX* cliCtx = SSL_CTX_new(TLS_client_method());
+	TEST_CHECK(cliCtx != nullptr);
+	SSL_CTX_set_verify(cliCtx, SSL_VERIFY_NONE, nullptr);
+	SSL* cliSsl = SSL_new(cliCtx);
+	TEST_CHECK(cliSsl != nullptr);
+	TEST_CHECK(SSL_set_fd(cliSsl, sv[1]) == 1);
+	TEST_CHECK(SSL_connect(cliSsl) == 1);
+
+	// Verify encrypted payload reaches the server plaintext socketpair end
+	const char* ping = "vencrypt-ok";
+	TEST_CHECK(SSL_write(cliSsl, ping, 11) == 11);
+	char got[16] = {};
+	TEST_CHECK(::recv(pumpPair[0], got, 11, MSG_WAITALL) == 11);
+	TEST_CHECK(std::memcmp(got, ping, 11) == 0);
+
+	// Verify reverse direction (server plaintext -> client encrypted)
+	const char* pong = "reply-ok";
+	TEST_CHECK(::send(pumpPair[0], pong, 8, 0) == 8);
+	char got2[16] = {};
+	TEST_CHECK(SSL_read(cliSsl, got2, 8) == 8);
+	TEST_CHECK(std::memcmp(got2, pong, 8) == 0);
+
+	stopPump.store(true);
+	SSL_shutdown(cliSsl);
+	SSL_free(cliSsl);
+	SSL_CTX_free(cliCtx);
+	::close(sv[1]);
+	::close(pumpPair[0]);
+	serverThread.join();
+
+	std::printf("[PASS] TestOpenSslVeNCrypt\n");
+}
+#endif
+
 int main()
 {
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -306,6 +386,9 @@ int main()
 	TestPosixShell();
 	TestPosixFileMan();
 	TestPosixAgentAuthAndClipboard();
+#ifdef TACHYON_HAS_OPENSSL
+	TestOpenSslVeNCrypt();
+#endif
 	std::printf("All unix core tests passed.\n");
 	return 0;
 }

@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(TACHYON_ENABLE_X11 "Build Linux X11 screen capture and input backend" ON)
+option(TACHYON_ENABLE_TLS "Build OpenSSL VeNCrypt 0.2 TLS support" ON)
 
 find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
@@ -73,6 +74,21 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TACHYON_ENABLE_X11)
     endif()
 endif()
 
+if(TACHYON_ENABLE_TLS)
+    pkg_check_modules(OPENSSL openssl)
+    if(OPENSSL_FOUND)
+        message(STATUS "OpenSSL VeNCrypt TLS enabled")
+        list(APPEND SERVER_SOURCES src/OpenSslTls.cpp)
+        list(APPEND SERVER_LIBS ${OPENSSL_LIBRARIES})
+        list(APPEND SERVER_INCLUDES ${OPENSSL_INCLUDE_DIRS})
+        list(APPEND SERVER_LINK_DIRS ${OPENSSL_LIBRARY_DIRS})
+        list(APPEND SERVER_CFLAGS ${OPENSSL_CFLAGS_OTHER})
+        add_compile_definitions(TACHYON_HAS_OPENSSL=1)
+    else()
+        message(WARNING "OpenSSL not found; building without VeNCrypt TLS support")
+    endif()
+endif()
+
 add_executable(tachyon-server-unix ${SERVER_SOURCES})
 target_include_directories(tachyon-server-unix PRIVATE ${SERVER_INCLUDES})
 target_link_directories(tachyon-server-unix PRIVATE ${SERVER_LINK_DIRS})
@@ -88,16 +104,22 @@ add_executable(tachyon-unix-core-test
     src/PosixFileMan.cpp
     src/PosixAgentServer.cpp
     src/PosixClipboard.cpp
+    $<$<BOOL:${OPENSSL_FOUND}>:src/OpenSslTls.cpp>
 )
 target_include_directories(tachyon-unix-core-test PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${TACHYON_COMMON_DIR}"
     ${SODIUM_INCLUDE_DIRS}
+    ${OPENSSL_INCLUDE_DIRS}
 )
-target_link_directories(tachyon-unix-core-test PRIVATE ${SODIUM_LIBRARY_DIRS})
+target_link_directories(tachyon-unix-core-test PRIVATE
+    ${SODIUM_LIBRARY_DIRS}
+    ${OPENSSL_LIBRARY_DIRS}
+)
 target_link_libraries(tachyon-unix-core-test PRIVATE
     tachyon_proto
     Threads::Threads
     ${SODIUM_LIBRARIES}
+    ${OPENSSL_LIBRARIES}
 )
 add_test(NAME unix_core_test COMMAND tachyon-unix-core-test)
